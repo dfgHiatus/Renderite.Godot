@@ -16,14 +16,15 @@ public static class ParticleCompare
     [Serializable]
     public class Renderer
     {
-        public string kind; //billboard, mesh, trail or lights
-        public int alignment, textureMode, lightType, shadow;
+        public string kind; //billboard, mesh, trail, lights or stack (an ordinary mesh with several materials)
+        public int alignment, textureMode, lightType, shadow, sortingOrder;
         public float minSize, maxSize;
         public bool lighting;
         public int[] grid, frames, trails;
         public float[] positions, rotations, sizes, colors, lights;
         public string mesh;
         public MaterialData material;
+        public MaterialData[] materials;
         public Node node;
     }
     [Serializable] public class Case { public string name; public int width, height; public View camera; public Renderer[] renderers; }
@@ -76,6 +77,7 @@ public static class ParticleCompare
         camera.clearFlags = CameraClearFlags.SolidColor;
         camera.backgroundColor = new Color(0.25f, 0.25f, 0.3f, 1);
         camera.allowHDR = true;
+        if (c.renderers.Any(r => r.kind == "stack")) camera.renderingPath = RenderingPath.DeferredShading; //like resonite
         var target = new RenderTexture(c.width, c.height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 4 };
         camera.targetTexture = target;
         camera.Render();
@@ -108,6 +110,15 @@ public static class ParticleCompare
         return mesh;
     }
 
+    static readonly System.Collections.Generic.Dictionary<string, Material> shared = new System.Collections.Generic.Dictionary<string, Material>();
+    static Material SharedMaterial(MaterialData data)
+    {
+        if (data.shader == "") return null;
+        var key = JsonUtility.ToJson(data);
+        Material material;
+        if (!shared.TryGetValue(key, out material)) shared[key] = material = CreateMaterial(data);
+        return material;
+    }
     static Material CreateMaterial(MaterialData data)
     {
         var shader = Shader.Find(data.shader);
@@ -119,6 +130,7 @@ public static class ParticleCompare
         material.SetFloat("_ZWrite", data.zWrite);
         material.SetFloat("_Cull", data.cull);
         material.SetFloat("_ZTest", 4);
+        material.SetFloat("_Cutoff", 0.5f);
         if (data.texture != "") material.SetTexture(data.shader == "Unlit" ? "_Tex" : "_MainTex", LoadTexture(data.texture, false));
         if (data.normalMap != "") material.SetTexture("_NormalMap", LoadTexture(data.normalMap, true));
         return material;
@@ -141,6 +153,14 @@ public static class ParticleCompare
         if (r.kind == "lights")
         {
             CreateLights(r, node.transform);
+            return;
+        }
+        if (r.kind == "stack")
+        {
+            node.AddComponent<MeshFilter>().sharedMesh = CreateMesh(r.mesh);
+            var meshRenderer = node.AddComponent<MeshRenderer>();
+            meshRenderer.sharedMaterials = r.materials.Select(SharedMaterial).ToArray();
+            meshRenderer.sortingOrder = r.sortingOrder;
             return;
         }
         var system = node.AddComponent<ParticleSystem>();

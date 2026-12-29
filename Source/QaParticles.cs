@@ -44,6 +44,8 @@ public partial class QaParticles : Node
         public float[] lights { get; set; }
         public string mesh { get; set; }
         public MaterialInfo material { get; set; }
+        public MaterialInfo[] materials { get; set; }
+        public int sortingOrder { get; set; }
         public NodeData node { get; set; }
     }
     public class CaseInfo { public string name { get; set; } public int width { get; set; } public int height { get; set; } public ViewData camera { get; set; } public RendererInfo[] renderers { get; set; } }
@@ -138,11 +140,12 @@ public partial class QaParticles : Node
             meshRenderBuffersUpdate = new MeshRenderBufferUpdate(),
             trailRenderersUpdate = new TrailsRendererUpdate(),
             lightsBufferRenderersUpdate = new LightsBufferRendererUpdate(),
+            meshRenderersUpdate = new MeshRenderablesUpdate(),
         };
         int[] Nodes(string kind) => Enumerable.Range(0, renderers.Length).Where(i => renderers[i].kind == kind).ToArray();
         var ids = renderers.Select(_ => _nextId++).ToArray();
         _benchmarkIds = ids;
-        var materials = renderers.Select(r => r.kind == "lights" ? -1 : CreateMaterial(r.material)).ToArray();
+        var materials = renderers.Select(r => r.kind is "lights" or "stack" ? -1 : CreateMaterial(r.material)).ToArray();
 
         var nodes = Nodes("billboard");
         update.billboardBuffersUpdate.additions = Share(nodes);
@@ -170,6 +173,14 @@ public partial class QaParticles : Node
             renderableIndex = i, globalUniqueId = ids[n], lightType = (Renderite.Shared.LightType)renderers[n].lightType, shadowType = (ShadowType)renderers[n].shadow, shadowBias = 0.05f, shadowNormalBias = 0.4f,
         }).ToArray());
 
+        nodes = Nodes("stack");
+        update.meshRenderersUpdate.additions = Share(nodes);
+        update.meshRenderersUpdate.meshStates = Share(nodes.Select((n, i) => new MeshRendererState
+        {
+            renderableIndex = i, meshAssetId = GetMesh(renderers[n].mesh), materialCount = renderers[n].materials.Length, sortingOrder = renderers[n].sortingOrder,
+        }).ToArray());
+        update.meshRenderersUpdate.meshMaterialsAndPropertyBlocks = Share(nodes.SelectMany(n => renderers[n].materials.Select(GetSharedMaterial)).ToArray());
+
         for (var i = 0; i < renderers.Length; i++) UploadData(renderers[i], ids[i]);
         space.HandleUpdate(update);
         for (var i = 0; i < renderers.Length; i++)
@@ -183,7 +194,7 @@ public partial class QaParticles : Node
     //without the answers to the host
     private void UploadData(RendererInfo r, int id)
     {
-        if (r.kind == "lights") return;
+        if (r.kind is "lights" or "stack") return;
         var bytes = new List<byte>();
         int Add<T>(T[] values) where T : unmanaged
         {
@@ -263,6 +274,13 @@ public partial class QaParticles : Node
         return id;
     }
 
+    private readonly Dictionary<string, int> _sharedMaterials = new();
+    private int GetSharedMaterial(MaterialInfo info)
+    {
+        if (info.shader == "") return -1;
+        var key = JsonSerializer.Serialize(info);
+        return _sharedMaterials.TryGetValue(key, out var id) ? id : _sharedMaterials[key] = CreateMaterial(info);
+    }
     private int CreateMaterial(MaterialInfo info)
     {
         var manager = Assets.MaterialManager;
@@ -276,7 +294,7 @@ public partial class QaParticles : Node
         var material = new MaterialInstance { Shader = shader, UseBlendMode = true };
         MaterialManager.ApplyRenderQueue(material, info.queue);
         void Set(string property, float value) => MaterialManager.ApplyFloat(material, PropertyId(property), value);
-        material.Type = info.queue > 2500 ? MaterialRenderType.Transparent : MaterialRenderType.Opaque;
+        material.Type = info.keywords.Contains("_ALPHATEST") ? MaterialRenderType.TransparentCutout : info.dstBlend != 0 ? MaterialRenderType.Transparent : MaterialRenderType.Opaque;
         Set("_SrcBlend", info.srcBlend);
         Set("_DstBlend", info.dstBlend);
         Set("_ZWrite", info.zWrite);

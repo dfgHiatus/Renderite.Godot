@@ -1,4 +1,4 @@
-"""Draws the same particles, trails and lights with unity and Renderite.Godot, and compares the pictures. Needs Python with Pillow and numpy.
+"""Draws the same particles, trails, lights and stacks of materials with unity and Renderite.Godot, and compares the pictures. Needs Python with Pillow and numpy.
 
   python tools/particles.py unity --shaders <Resonite.UnityShaders>    unity's pictures, only needed again when the cases change
   python tools/particles.py godot                                      the renderer's pictures, and the comparison
@@ -41,19 +41,21 @@ NODES = {
 CAMERA = dict(position=[1, 2, -4], target=[0, 0.5, 0], roll=0, fov=60, size=3, orthographic=False)
 
 
-def material(shader="Unlit", blend="alpha", texture="pattern", normal="", cull=0, color=(1, 1, 1, 1)):
+def material(shader="Unlit", blend="alpha", texture="pattern", normal="", cull=0, color=(1, 1, 1, 1), queue=None):
     unlit = shader == "Unlit"
     keywords = (["_TEXTURE", "_COLOR", "_VERTEXCOLORS"] if unlit else ["_ALBEDOTEX"]) if texture else ["_VERTEXCOLORS"] if unlit else []
     if normal:
         keywords.append("_NORMALMAP")
     path = lambda name: os.path.join(OUT, name + ".png").replace("\\", "/") if name else ""
-    source, target, write, queue = {"alpha": (5, 10, 0, 3000), "opaque": (1, 0, 1, 2000), "additive": (1, 1, 0, 3000)}[blend]
-    return dict(shader=shader, keywords=keywords, texture=path(texture), normalMap=path(normal), color=list(color), srcBlend=source, dstBlend=target, zWrite=write, cull=cull, queue=queue)
+    source, target, write, default = {"alpha": (5, 10, 0, 3000), "opaque": (1, 0, 1, 2000), "additive": (1, 1, 0, 3000), "cutout": (1, 0, 1, 2450), "hidden": (1, 0, 0, 2000)}[blend]
+    if blend == "cutout":
+        keywords.append("_ALPHATEST")
+    return dict(shader=shader, keywords=keywords, texture=path(texture), normalMap=path(normal), color=list(color), srcBlend=source, dstBlend=target, zWrite=write, cull=cull, queue=queue or default)
 
 
 def renderer(kind, node="plain", **values):
     result = dict(kind=kind, alignment=0, textureMode=0, lightType=0, shadow=0, minSize=0, maxSize=10, lighting=False, grid=[1, 1], frames=[], trails=[], positions=[], rotations=[], sizes=[],
-                  colors=[], lights=[], mesh="", material=material(), node=NODES[node])
+                  colors=[], lights=[], mesh="", material=material(), materials=[], sortingOrder=0, node=NODES[node])
     result.update(values)
     return result
 
@@ -85,6 +87,57 @@ def trails(node="plain", **values):
 
 def lights(kind, *values, node="plain", shadow=0):
     return renderer("lights", node, lightType=["point", "directional", "spot"].index(kind), lights=flat(values), shadow=shadow)
+
+
+def stack(mesh, *materials, node="plain", x=0, **values):
+    """An ordinary mesh with these materials"""
+    result = renderer("stack", node, mesh=mesh, materials=list(materials), **values)
+    result["node"] = dict(result["node"], position=[result["node"]["position"][0] + x, *result["node"]["position"][1:]])
+    return result
+
+
+def stacks(case):
+    """Unity draws the materials of a mesh by queue, then in their order. The ones after the last submesh draw that one again"""
+    def solid(*color, blend="opaque", **values):
+        result = material(blend=blend, texture="", color=(*color, 0.6 if blend == "alpha" else 1), **values)
+        return {**result, "keywords": ["_COLOR"]}
+
+    red, green, blue = (1, 0.1, 0.1), (0.1, 0.8, 0.1), (0.1, 0.2, 1)
+    overlay = material()
+    # the same materials in every order, so that it can't be right by accident
+    for mesh in ("quad", "stacked", "copies"):
+        for name, values in dict(opaque={}, **{"opaque 2550": dict(queue=2550)}, alpha=dict(blend="alpha")).items():
+            r, g, b = (solid(*c, **values) for c in (red, green, blue))
+            orders = [(r, g, b), (r, b, g), (g, r, b), (g, b, r), (b, r, g), (b, g, r)]
+            case(f"stack {mesh} {name}", *(stack(mesh, *order, x=(i % 3 - 1) * 1.2, node="plain" if i < 3 else "behind") for i, order in enumerate(orders)))
+    for mesh in ("quad", "stacked"):
+        case(f"stack {mesh} overlay", stack(mesh, solid(*red), overlay, x=-1.2), stack(mesh, overlay, solid(*red)), stack(mesh, solid(*blue, queue=2550), overlay, x=1.2))
+        cutout = material(blend="cutout")
+        case(f"stack {mesh} cutout", stack(mesh, solid(*red), cutout, x=-1.2), stack(mesh, cutout, solid(*red)), stack(mesh, cutout, solid(*blue), overlay, x=1.2))
+        case(f"stack {mesh} additive", stack(mesh, solid(*red), solid(*blue, blend="additive"), x=-1.2), stack(mesh, solid(*green, blend="alpha"), solid(*blue, blend="additive")), stack(mesh, solid(*blue, blend="additive"), solid(*green, blend="alpha"), x=1.2))
+        case(f"stack {mesh} queues", stack(mesh, solid(*red, queue=2002), solid(*green, queue=2001), x=-1.2), stack(mesh, solid(*red, blend="alpha", queue=3002), solid(*green, blend="alpha", queue=3001)), stack(mesh, solid(*red, blend="alpha", queue=2460), solid(*green, blend="alpha", queue=3000), x=1.2))
+        two = material("PBSDualSidedTransparent", texture="", color=(1, 0.2, 0.2, 0.6))
+        case(f"stack {mesh} passes", stack(mesh, two, solid(*blue, blend="alpha"), x=-1.2), stack(mesh, solid(*blue, blend="alpha"), two), stack(mesh, two, overlay, two, x=1.2), lights("directional", [0, 0, 0, *euler(40, 30, 0), 1, 1, 1, 1, 10, 30]))
+        case(f"stack {mesh} sorting order", stack(mesh, solid(*red), solid(*green), sortingOrder=2, x=-1.2), stack(mesh, solid(*red, blend="alpha"), solid(*green, blend="alpha"), overlay, sortingOrder=-1), stack(mesh, solid(*green), solid(*red, blend="alpha"), solid(*blue, blend="alpha"), sortingOrder=1, x=1.2))
+    # opaque ones are sorted by when they were made instead, the oldest is on top. so these are made in different orders
+    def pbs(*color):
+        return material("PBSMetallic", blend="opaque", texture="", color=(*color, 1))
+
+    sun = lights("directional", [0, 0, 0, *euler(40, 30, 0), 1, 1, 1, 1, 10, 30])
+    for name, first, second in (("same", solid, solid), ("lit", pbs, pbs), ("lit unlit", pbs, solid), ("unlit lit", solid, pbs)):
+        for i, (x, y) in enumerate(((red, blue), (blue, red), (green, blue))):
+            shade = 0.01 * (i + 1)
+            a, b = first(*(v + shade for v in x)), second(*(v + shade for v in y))
+            case(f"stack made {name} {i}", stack("quad", a, b, x=-1.2), stack("quad", b, a), stack("stacked", b, a, b, x=1.2), sun)
+    textured, plain = material(blend="opaque"), solid(0.9, 0.5, 0.1)
+    case("stack made keywords 0", stack("quad", textured, plain, x=-1.2), stack("quad", plain, textured))
+    textured, plain = material(blend="opaque", color=(1, 0.9, 1, 1)), solid(0.1, 0.9, 0.5)
+    case("stack made keywords 1", stack("quad", plain, textured, x=-1.2), stack("quad", textured, plain))
+    case("stack two then more", stack("two", solid(*red), solid(*green), solid(*blue), x=-1), stack("two", solid(*red), solid(*green), overlay, x=1))
+    case("stack fewer", stack("two", solid(*red)))
+    case("stack objects", stack("quad", solid(*red, blend="alpha", queue=2460), x=-0.6), stack("quad", solid(*green, blend="alpha"), x=-0.3, node="behind"), stack("quad", solid(*blue, blend="hidden"), x=1), stack("quad", solid(*green, blend="alpha"), x=1.1, node="behind"))
+
+
 
 
 def floor():
@@ -160,6 +213,7 @@ def make_cases():
     case("light spot turned", floor(), lights("spot", [-0.3, 1, 0, *euler(80, 0, 0), 1, 0.5, 0.2, 1, 5, 60], node="turned"))
     case("light negative", floor(), lights("point", [0, 0, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8, 1.2, 3, 30], [0.6, 0, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8, -0.6, 3, 30]))
     case("lights spot", floor(), lights("spot", [-0.8, 1, 0, *euler(80, 0, 0), 1, 0.5, 0.2, 2, 5, 60], [1, 1.4, 0, *euler(60, -40, 0), 0.3, 0.6, 1, 2, 5, 40]))
+    stacks(case)
     return cases
 
 
@@ -186,7 +240,10 @@ def make_meshes():
         corners = [(-size, -size), (-size, size), (size, size), (size, -size)]
         return dict(positions=flat([[x, 0, y] if up else [x, y, 0] for x, y in corners]), normals=flat([[0, 1, 0] if up else [0, 0, -1]] * 4), tangents=[1, 0, 0, -1] * 4,
                     uv=flat([[0, 0], [0, 1], [1, 1], [1, 0]]), colors=[255] * 16, indices=[0, 1, 2, 0, 2, 3], submeshes=[6])
-    return [dict(name="wedge", **wedge()), dict(name="two", **{**wedge(), "submeshes": [6, 6]}), dict(name="quad", **quad(0.5, False)), dict(name="floor", **quad(3, True))]
+    return [dict(name="wedge", **wedge()), dict(name="two", **{**wedge(), "submeshes": [6, 6]}), dict(name="quad", **quad(0.5, False)), dict(name="floor", **quad(3, True)),
+            # three submeshes in the same place, with the same vertices and with their own
+            dict(name="stacked", **{**quad(0.5, False), "indices": [0, 1, 2, 0, 2, 3] * 3, "submeshes": [6] * 3}),
+            dict(name="copies", **{k: v * 3 for k, v in quad(0.5, False).items() if k != "indices"}, indices=[i + s * 4 for s in range(3) for i in (0, 1, 2, 0, 2, 3)])]
 
 
 def make_textures():
@@ -232,7 +289,7 @@ def run_unity(shaders):
             json.dump(dict(dependencies={"com.unity.modules." + m: "1.0.0" for m in ("imageconversion", "particlesystem", "jsonserialize")}), f)
         with open(os.path.join(project, "ProjectSettings/ProjectVersion.txt"), "w") as f:
             f.write("m_EditorVersion: 2019.4.19f1\n")
-    for name in ("Common.cginc", "EVRPoissonDisc.cginc", "Common/Unlit.shader", "Common/PBSVertexColorTransparent.shader"):
+    for name in ("Common.cginc", "EVRPoissonDisc.cginc", "Common/Unlit.shader", "Common/PBSVertexColorTransparent.shader", "Common/PBSDualSidedTransparent.shader", "Common/PBSMetallic.shader"):
         shutil.copy(os.path.join(shaders, "Assets/Shaders", name), os.path.join(project, "Assets/Shaders", name))
     shutil.copy(os.path.join(ROOT, "tools/particles/ParticleCompare.cs.txt"), os.path.join(project, "Assets/Editor/ParticleCompare.cs"))
     log = os.path.join(OUT, "unity.log")

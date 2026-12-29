@@ -21,6 +21,10 @@ public class MeshAsset
     public Transform3D[] Skin => _content.Skin;
     public int SurfaceCount => _content.Formats.Count;
     /// <summary>
+    /// Whether surfaces are in the same place, so their order matters even if they're opaque
+    /// </summary>
+    public bool HasStackedSurfaces => _content.HasStackedSurfaces;
+    /// <summary>
     /// Null if it has none
     /// </summary>
     public MeshBlendshapes Blendshapes => _content.Blendshapes;
@@ -51,6 +55,7 @@ public class MeshAsset
         public readonly Rid Mesh;
         public Content(Rid mesh) => Mesh = mesh;
         public Transform3D[] Skin = [];
+        public bool HasStackedSurfaces;
         public Aabb Aabb;
         //per surface, needed to rebuild them for the variant and layer meshes
         public readonly List<RenderingServer.ArrayFormat> Formats = new();
@@ -234,6 +239,29 @@ public class MeshAsset
             split[(int)Mesh.ArrayType.Index] = indices.Select(i => i - first).ToArray();
             return split;
         }).ToArray();
+    }
+
+    /// <summary>
+    /// Whether a triangle of one surface is also in another one
+    /// </summary>
+    private static bool HaveSameTriangle(List<int[]> surfaces, List<RenderingServer.PrimitiveType> types, IReadOnlyList<Vector3> positions)
+    {
+        if (surfaces.Count < 2) return false;
+        var owners = new Dictionary<(Vector3, Vector3, Vector3), int>();
+        for (var surface = 0; surface < surfaces.Count; surface++)
+        {
+            if (types[surface] is not RenderingServer.PrimitiveType.Triangles) continue;
+            var indices = surfaces[surface];
+            for (var i = 0; i + 2 < indices.Length; i += 3)
+            {
+                var (a, b, c) = (positions[indices[i]], positions[indices[i + 1]], positions[indices[i + 2]]);
+                if (a == b || b == c || a == c) continue;
+                //the corners can start anywhere
+                var triangle = a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b);
+                if (!owners.TryAdd(triangle, surface) && owners[triangle] != surface) return true;
+            }
+        }
+        return false;
     }
 
     private static void AddVariantSurface(Content content, MeshVariant variant, Rid mesh, int surface)
@@ -937,6 +965,7 @@ public class MeshAsset
                     indexList[i] = new int[6]; //draws nothing, as triangles and as lines
                 }
 
+            content.HasStackedSurfaces = usesPosition && HaveSameTriangle(indexList, typeList, positionList);
             content.Blendshapes = usesPosition ? MeshBlendshapes.Read(meshBuffer) : null;
             if (KeepsArrays(indexList.Count, vertCount, boneCount > 0) || content.Blendshapes is not null)
                 content.Surfaces = SplitSurfaces(baseArray, indexList, form);

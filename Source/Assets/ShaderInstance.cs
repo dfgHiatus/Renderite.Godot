@@ -127,6 +127,7 @@ public class ShaderInstance
             IsSky = value?.Contains("shader_type sky") ?? false;
             CanMarkSplats = value is not null && !AlwaysTransparent.IsMatch(value);
             CanMarkSplatsAsCutout = CanMarkSplats && (!value.Contains("SetAlpha(") || value.Contains("SetAlphaCutout("));
+            UsesZWrite = value is null || !value.Contains("ResoniteBlendMode") || value.Contains("ResoniteZWriteMode");
             ParsePasses();
         }
     }
@@ -177,6 +178,10 @@ public class ShaderInstance
     /// The same with the blend mode for cutouts, which some shaders draw as transparent
     /// </summary>
     public bool CanMarkSplatsAsCutout { get; private set; }
+    /// <summary>
+    /// False for shaders with blend modes that ignore ShaderVariant.ZWriteOff, like Unlit
+    /// </summary>
+    public bool UsesZWrite { get; private set; }
     private static readonly Regex AlwaysTransparent =
         new(@"\bALPHA\s*=|hint_(screen|depth)_texture|render_mode[^;]*\b(depth_draw_never|depth_test_disabled|blend_(add|sub|mul|premul_alpha))\b");
 

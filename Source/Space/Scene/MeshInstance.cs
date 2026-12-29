@@ -31,15 +31,61 @@ public class MeshInstance : AssetSceneInstance
     /// </summary>
     public PropertyBlock[] PropertyBlocks = [];
 
-    private List<(MaterialInstance material, PropertyBlock block, ProbeSet probes)> _acquired = [];
-    private void SetMaterials(Action<List<Rid>> apply)
+    private List<(MaterialInstance material, PropertyBlock block, ProbeSet probes, MaterialInstance.Place place)> _acquired = [];
+    private void SetMaterials(IReadOnlyList<(int index, MaterialInstance.Place place)> drawn, Action<List<Rid>> apply)
     {
         var previous = _acquired;
-        var used = Materials.Select((material, i) => (material, block: PropertyBlocks.ElementAtOrDefault(i), probes: material is { UsesProbes: true } ? Probes?.Get(material) : null)).ToArray();
+        var used = drawn.Select(i =>
+        {
+            var material = Materials.ElementAtOrDefault(i.index);
+            return (material, block: PropertyBlocks.ElementAtOrDefault(i.index), probes: material is { UsesProbes: true } ? Probes?.Get(material) : null, i.place);
+        }).ToArray();
         _acquired = used.Where(i => i.material is not null).ToList();
-        apply(used.Select(i => i.material?.Acquire(i.block, false, i.probes) ?? new Rid()).ToList());
+        apply(used.Select(i => i.material?.Acquire(i.block, false, i.probes, i.place) ?? new Rid()).ToList());
         //only now, so materials that are still used aren't made again
-        foreach (var (material, block, probes) in previous) material.Release(block, false, probes);
+        foreach (var (material, block, probes, place) in previous) material.Release(block, false, probes, place);
+    }
+
+    /// <summary>
+    /// What to draw, in unity's order. Godot sorts transparent materials by the offset of their layer, but opaque ones only by priority and then
+    /// by shader and material. So if they're in the same place, each one's priority has to be higher than that of the one before
+    /// </summary>
+    /// <param name="layers">Whether each one is drawn by an instance of its own</param>
+    private List<(int index, MaterialInstance.Place place)> GetDrawn(int count, bool layers)
+    {
+        var result = new List<(int, MaterialInstance.Place)>();
+        var isStacked = Mesh.HasStackedSurfaces || count > Mesh.SurfaceCount;
+        int lastOpaque = int.MinValue, lastTransparent = int.MinValue;
+        foreach (var index in Enumerable.Range(0, count).OrderBy(i => Materials.ElementAtOrDefault(i)?.DrawOrder(i) ?? (0, 0, 0, i)))
+        {
+            var material = Materials.ElementAtOrDefault(index);
+            if (material is null)
+            {
+                //unity's stand-in for missing materials is behind the others, so where it's drawn over one it can't be seen
+                if (index < Mesh.SurfaceCount) result.Add((index, default));
+                continue;
+            }
+            var priority = material.BasePriority;
+            if (material.IsDrawnOpaque)
+            {
+                if (isStacked && lastOpaque != int.MinValue) priority = Mathf.Max(priority, lastOpaque + 1);
+                lastOpaque = priority + material.PassCount - 1;
+            }
+            else if (layers)
+            {
+                var passes = material.SeparatePasses;
+                //the others are only raised for shaders with too many passes, whose priorities increase
+                if (lastTransparent != int.MinValue) priority = Mathf.Max(priority, lastTransparent);
+                lastTransparent = passes > 1 ? priority : priority + material.PassCount - 1;
+                if (passes > 1)
+                {
+                    for (var pass = 1; pass <= passes; pass++) result.Add((index, new MaterialInstance.Place(priority - material.BasePriority, pass)));
+                    continue;
+                }
+            }
+            result.Add((index, new MaterialInstance.Place(priority - material.BasePriority, 0)));
+        }
+        return result;
     }
     /// <summary>
     /// What this reflects, null for ReflectionProbes.Default
@@ -99,11 +145,10 @@ public class MeshInstance : AssetSceneInstance
     //godot sorts whole objects, so if the order of the surfaces matters each is drawn by an instance of its own
     private Rid[] _layers = [];
     protected IReadOnlyList<Rid> Layers => _layers;
-    private int LayerCount => Mesh is null ? 0 : Mathf.Max(Mesh.SurfaceCount, Materials.Length);
-    private bool NeedsLayers() => LayerCount > 1 && (IsOrdered || LayerCount > MeshAsset.MaxSurfaces || Materials.Count(IsTransparent) > 1);
-    //godot also draws opaque materials that don't write depth with the transparent ones
-    private static bool IsTransparent(MaterialInstance material) => material is not null
-        && (material.RenderQueue > 2500 || material.Type is MaterialRenderType.Transparent || (material.Variant & ShaderVariant.ZWriteMask) is ShaderVariant.ZWriteOff);
+    //surfaces without a material aren't drawn, like in unity. Null means there is one that's missing
+    private int LayerCount => Mesh is null or { SurfaceCount: 0 } ? 0 : Materials.Length;
+    private bool NeedsLayers() => Mesh is not null && Materials.Length < Mesh.SurfaceCount || LayerCount > 1 && (IsOrdered || LayerCount > MeshAsset.MaxSurfaces
+        || Materials.Skip(Mesh.SurfaceCount).Any(i => i is not null) || Materials.Count(i => i is { IsDrawnOpaque: false }) > 1);
 
     public void UpdateMaterials()
     {
@@ -131,9 +176,10 @@ public class MeshInstance : AssetSceneInstance
         UpdateBase();
         if (!InstanceValid) return;
         var matCount = Mathf.Min(Mesh.SurfaceCount, MeshAsset.MaxSurfaces);
-        SetMaterials(materials =>
+        var drawn = GetDrawn(matCount, false);
+        SetMaterials(drawn, materials =>
         {
-            for (var i = 0; i < matCount; i++) RenderingServer.InstanceSetSurfaceOverrideMaterial(InstanceRid, i, materials.ElementAtOrDefault(i));
+            for (var i = 0; i < drawn.Count; i++) RenderingServer.InstanceSetSurfaceOverrideMaterial(InstanceRid, drawn[i].index, materials[i]);
         });
     }
 
@@ -141,8 +187,9 @@ public class MeshInstance : AssetSceneInstance
     {
         WatchMaterials();
         if (!InstanceValid) return;
-        var count = LayerCount;
-        if (_layers.Length != count)
+        var drawn = GetDrawn(LayerCount, true);
+        var count = drawn.Count;
+        if (_layers.Length != count || count == 0)
         {
             ClearLayers();
             _layers = new Rid[count];
@@ -158,18 +205,15 @@ public class MeshInstance : AssetSceneInstance
             OnVisibilityChanged();
             UpdateLayerMask();
         }
-        //unity sorts the materials of a renderer by queue, then in the order they're assigned
-        var order = Enumerable.Range(0, count).OrderBy(i => Materials.ElementAtOrDefault(i)?.RenderQueue ?? 0).ToArray();
         var surfaces = Mesh.SurfaceCount;
-        SetMaterials(materials =>
+        SetMaterials(drawn, materials =>
         {
-            for (var position = 0; position < count; position++)
+            for (var i = 0; i < count; i++)
             {
-                var layer = order[position];
                 //materials beyond the last surface draw that one again, also like unity
-                RenderingServer.InstanceSetBase(_layers[layer], GetLayerMesh(MeshVariant, Mathf.Min(layer, surfaces - 1)));
-                RenderingServer.InstanceSetSurfaceOverrideMaterial(_layers[layer], 0, materials.ElementAtOrDefault(layer));
-                RenderingServer.InstanceSetPivotData(_layers[layer], SortingOffset(position), !IsOrdered);
+                RenderingServer.InstanceSetBase(_layers[i], GetLayerMesh(MeshVariant, Mathf.Min(drawn[i].index, surfaces - 1)));
+                RenderingServer.InstanceSetSurfaceOverrideMaterial(_layers[i], 0, materials[i]);
+                RenderingServer.InstanceSetPivotData(_layers[i], SortingOffset(i), !IsOrdered);
             }
         });
         OnBaseChanged();
@@ -511,7 +555,7 @@ public class MeshInstance : AssetSceneInstance
         Mesh = null;
         Materials = [];
         PropertyBlocks = [];
-        SetMaterials(_ => { });
+        SetMaterials([], _ => { });
         WatchMaterials();
         Register();
         _currentBase = null;

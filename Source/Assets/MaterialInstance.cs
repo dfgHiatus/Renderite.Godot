@@ -53,6 +53,7 @@ public class MaterialInstance
             UpdateDefaultProbes();
             if (value > 2500) SplatMarks.Register(this);
             UpdateSplatMark();
+            UpdatePassPriorities();
             ShaderChanged?.Invoke(this);
         }
     } = -1;
@@ -80,6 +81,29 @@ public class MaterialInstance
             UpdatePassPriorities();
         }
     }
+    /// <summary>
+    /// The priority of the first pass. Godot draws opaque and transparent materials separately, but unity only goes by the queue: in the
+    /// transparent list the ones with an opaque queue have to come before all others
+    /// </summary>
+    public int BasePriority => IgnorePriority ? 0
+        : IsDrawnOpaque ? RenderPriority
+        : RenderQueue is >= 0 and <= 2500 ? Mathf.Clamp(RenderQueue - 2000, -8, 39) - 120
+        : Mathf.Max(RenderPriority, -80);
+
+    private static int _created;
+    /// <summary>
+    /// Increases with every new material, see DrawOrder
+    /// </summary>
+    private readonly int _creationOrder = System.Threading.Interlocked.Increment(ref _created);
+    /// <summary>
+    /// Sorts the materials of a renderer like unity does. Above queue 2500 they're drawn in the order they're assigned. Below that,
+    /// unity goes by its instance ids instead, which decrease: the material that was made first is drawn last, so it's on top where
+    /// others are in the same place. What's drawn with deferred rendering comes before the rest
+    /// </summary>
+    public (int, int, int, int) DrawOrder(int index) => RenderQueue is < 0 or > 2500
+        ? (1, 1, RenderQueue < 0 ? 3000 : RenderQueue, index)
+        : (0, UsesProbes && !ProbesPerObject ? 0 : 1, RenderQueue, -_creationOrder);
+
     private void UpdateBlendMode()
     {
         //format: MaterialRenderType, SrcBlendProp, DstBlendProp
@@ -395,6 +419,7 @@ public class MaterialInstance
                 Variant = WithSplatMark(Variant);
                 if (!_updating) ApplyShader();
             }
+            UpdatePassPriorities();
             //the new shader can declare different properties as colors
             _ = field?.ColorUniforms;
             if (UsesProbes) UsingProbes[this] = true;
@@ -411,7 +436,7 @@ public class MaterialInstance
         }
     }
     /// <summary>
-    /// Raised when the shader, whether it writes depth or the render queue changes, so mesh renderers can switch meshes if MeshVariant changed and sort
+    /// Raised when the shader, whether it writes depth or is drawn as opaque or the render queue changes, so mesh renderers can switch meshes if MeshVariant changed and sort
     /// their layers again
     /// </summary>
     public event Action<MaterialInstance> ShaderChanged;
@@ -455,7 +480,7 @@ public class MaterialInstance
 
     public void ChangeBaseShader(ShaderVariant value, ShaderVariant mask)
     {
-        bool changesDepth;
+        bool changesDepth, changesList;
         lock (_variantLock)
         {
             var oldVariant = Variant;
@@ -466,8 +491,10 @@ public class MaterialInstance
             if (Shader is null) return;
             if (!_updating) ApplyShader();
             changesDepth = ((oldVariant ^ newVariant) & ShaderVariant.ZWriteMask) != 0;
+            changesList = IsOpaque(oldVariant) != IsOpaque(newVariant);
         }
-        if (changesDepth) ShaderChanged?.Invoke(this);
+        if (changesList) UpdatePassPriorities();
+        if (changesDepth || changesList) ShaderChanged?.Invoke(this);
     }
     //never on the main thread, because whoever holds it can wait for that
     private readonly object _variantLock = new();
@@ -513,17 +540,20 @@ public class MaterialInstance
     /// Has to be called after SplatMarks.Enabled changed, not on the main thread
     /// </summary>
     public void UpdateSplatMark() => ChangeBaseShader(0, 0);
+    /// <summary>
+    /// Whether godot draws this with the opaque objects. False if unsure
+    /// </summary>
+    public bool IsDrawnOpaque => IsOpaque(Variant);
+    private bool IsOpaque(ShaderVariant variant) => (variant & ShaderVariant.BlendModeMask) switch
+    {
+        0 or ShaderVariant.BlendModeOpaque => Shader?.CanMarkSplats ?? false,
+        ShaderVariant.BlendModeCutout => Shader?.CanMarkSplatsAsCutout ?? false,
+        _ => false,
+    } && (variant & (ShaderVariant.StencilCompareMask | ShaderVariant.ColorMaskNone | ShaderVariant.ZTestMask)) == 0 && ((variant & ShaderVariant.ZWriteMask) != ShaderVariant.ZWriteOff || Shader is { UsesZWrite: false });
     private ShaderVariant WithSplatMark(ShaderVariant variant)
     {
         //only what godot draws as opaque. a mask of its own is more important
-        const ShaderVariant others = ShaderVariant.StencilMask | ShaderVariant.ColorMaskNone | ShaderVariant.ZTestMask;
-        var opaque = (variant & ShaderVariant.BlendModeMask) switch
-        {
-            0 or ShaderVariant.BlendModeOpaque => Shader?.CanMarkSplats ?? false,
-            ShaderVariant.BlendModeCutout => Shader?.CanMarkSplatsAsCutout ?? false,
-            _ => false,
-        };
-        var marked = SplatMarks.Enabled && RenderQueue > 2500 && opaque && (variant & others) == 0 && (variant & ShaderVariant.ZWriteMask) != ShaderVariant.ZWriteOff;
+        var marked = SplatMarks.Enabled && RenderQueue > 2500 && IsOpaque(variant) && (variant & ShaderVariant.StencilMask) == 0 && (variant & ShaderVariant.ZWriteMask) != ShaderVariant.ZWriteOff;
         return marked ? variant | ShaderVariant.SplatMark : variant & ~ShaderVariant.SplatMark;
     }
 
@@ -586,9 +616,21 @@ public class MaterialInstance
         /// What it reflects, null for ReflectionProbes.Default
         /// </summary>
         public ProbeSet Probes;
+        public Place Place;
         public Rid[] Passes;
         public int Users;
     }
+    /// <summary>
+    /// Where a renderer with several materials needs this one, see MeshInstance.GetDrawn
+    /// </summary>
+    /// <param name="Raise">Added to the render priority</param>
+    /// <param name="Pass">Only this pass, counted from 1. 0 for all of them</param>
+    public readonly record struct Place(int Raise, int Pass);
+    /// <summary>
+    /// How many passes this has if they can be drawn by a renderer each, otherwise 1. More would be too slow
+    /// </summary>
+    public int SeparatePasses => !IsDrawnOpaque && PassCount <= 4 ? PassCount : 1;
+    public int PassCount => Mathf.Max(Shader?.PassValues.Length ?? 0, 1);
     //copies are added and removed on the main thread, while materials change on another one. don't call anything that waits for
     //the main thread while holding the lock, which is why ColorUniforms is always read before
     private readonly object _lock = new();
@@ -608,10 +650,10 @@ public class MaterialInstance
     /// </summary>
     /// <param name="invisible">Only writes the stencil. For materials that start a mask</param>
     /// <param name="probes">What it reflects, null for ReflectionProbes.Default. Only if UsesProbes</param>
-    public Rid Acquire(PropertyBlock block, bool invisible = false, ProbeSet probes = null)
+    public Rid Acquire(PropertyBlock block, bool invisible = false, ProbeSet probes = null, Place place = default)
     {
-        if (block is null && !invisible && probes is null) return MaterialRid;
-        return AcquireCopy(block, invisible, 0, probes);
+        if (block is null && !invisible && probes is null && place == default) return MaterialRid;
+        return AcquireCopy(block, invisible, 0, probes, place);
     }
     /// <summary>
     /// The material for particles, which have a shader of their own. Every call needs a call to ReleaseParticles later. Main thread only
@@ -632,15 +674,15 @@ public class MaterialInstance
     public Rid AcquireSky() => AcquireParticles(ShaderVariant.Sky);
     //the shader stays until the material is gone, the sky would be black for a moment if it had to be compiled again
     public void ReleaseSky() => ReleaseCopy(null, false, ShaderVariant.Sky);
-    private Rid AcquireCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null)
+    private Rid AcquireCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null, Place place = default)
     {
         _ = Shader?.ColorUniforms;
         lock (_lock)
         {
-            var copy = _copies.Find(i => i.Block == block && i.Invisible == invisible && i.Particles == particles && Equals(i.Probes, probes));
+            var copy = _copies.Find(i => i.Block == block && i.Invisible == invisible && i.Particles == particles && Equals(i.Probes, probes) && i.Place == place);
             if (copy is null)
             {
-                copy = new Copy { Block = block, Invisible = invisible, Particles = particles, Probes = probes, Passes = [RenderingServer.MaterialCreate()] };
+                copy = new Copy { Block = block, Invisible = invisible, Particles = particles, Probes = probes, Place = place, Passes = [RenderingServer.MaterialCreate()] };
                 if (block is not null) block.Changed += OnBlockChanged;
                 _copies.Add(copy);
                 RenderingServer.MaterialSetShader(copy.Passes[0], ShaderOf(copy));
@@ -652,10 +694,10 @@ public class MaterialInstance
             return copy.Passes[0];
         }
     }
-    public void Release(PropertyBlock block, bool invisible = false, ProbeSet probes = null)
+    public void Release(PropertyBlock block, bool invisible = false, ProbeSet probes = null, Place place = default)
     {
-        if (block is null && !invisible && probes is null) return;
-        ReleaseCopy(block, invisible, 0, probes);
+        if (block is null && !invisible && probes is null && place == default) return;
+        ReleaseCopy(block, invisible, 0, probes, place);
     }
     public void ReleaseParticles(ShaderVariant kind)
     {
@@ -663,11 +705,11 @@ public class MaterialInstance
         lock (_particleShaders)
             _particleShaders.TryRemove(kind, out _);
     }
-    private bool ReleaseCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null)
+    private bool ReleaseCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null, Place place = default)
     {
         lock (_lock)
         {
-            var copy = _copies.Find(i => i.Block == block && i.Invisible == invisible && i.Particles == particles && Equals(i.Probes, probes));
+            var copy = _copies.Find(i => i.Block == block && i.Invisible == invisible && i.Particles == particles && Equals(i.Probes, probes) && i.Place == place);
             if (copy is null || --copy.Users > 0) return false;
             _copies.Remove(copy);
             if (block is not null) block.Changed -= OnBlockChanged;
@@ -742,7 +784,7 @@ public class MaterialInstance
     /// </summary>
     private void UpdatePassPriorities(Copy copy)
     {
-        var first = Mathf.Min(IgnorePriority ? 0 : RenderPriority, 128 - copy.Passes.Length);
+        var first = Mathf.Min(BasePriority + copy.Place.Raise, 128 - copy.Passes.Length);
         for (var i = 0; i < copy.Passes.Length; i++) RenderingServer.MaterialSetRenderPriority(copy.Passes[i], first + i);
     }
 
@@ -758,6 +800,7 @@ public class MaterialInstance
     private void UpdatePasses(Copy copy)
     {
         var values = Shader?.PassValues ?? [];
+        if (copy.Place.Pass > 0) values = values.Skip(copy.Place.Pass - 1).Take(1).ToArray();
         var count = Mathf.Max(values.Length, 1);
         if (copy.Passes.Length != count)
         {
