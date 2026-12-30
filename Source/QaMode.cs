@@ -126,9 +126,15 @@ public partial class QaMode : Node
                 var panning = true;
                 _ = Pan();
                 for (var i = 0; i < command[3].ToInt(); i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                if (command.ElementAtOrDefault(5) == "motion") await QaMotionBlur.Capture(this, _folder, command[4]);
-                await Capture(command[4], 3);
-                panning = false;
+                try
+                {
+                    if (command.ElementAtOrDefault(5) == "motion") await QaMotionBlur.Capture(this, _folder, command[4]);
+                    await Capture(command[4], 3);
+                }
+                finally
+                {
+                    panning = false;
+                }
                 return "";
                 async Task Pan()
                 {

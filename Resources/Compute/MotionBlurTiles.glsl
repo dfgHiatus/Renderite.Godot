@@ -37,7 +37,8 @@ void main()
             float value = length(movement) * (position == target ? parameters.preference : 1.0);
             if (value <= record) continue;
             record = value;
-            longest = movement;
+            // unity weights the middle one by making it longer, and all of them shorter again at the end
+            longest = position == target ? movement : movement / parameters.preference;
         }
     imageStore(result, target, vec4(longest, 0.0, 0.0));
 }

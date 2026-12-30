@@ -18,8 +18,8 @@ layout(push_constant, std430) uniform Parameters
     // of the longest movement, in pixels
     float limit;
     float scale;
-    float near;
-    float far;
+    // the row of the projection that makes the depth, for z and for 1
+    vec2 depth_row;
     int orthographic;
     int has_velocity;
 }
@@ -48,11 +48,10 @@ void main()
         if (any(isnan(result)) || any(isinf(result))) result = vec2(0.0);
         result /= max(1.0, length(result) / parameters.limit);
 
-        // godot's depth is 1 at the near plane
-        float range = parameters.far - parameters.near;
-        float meters = parameters.orthographic != 0 ? parameters.far - z * range : parameters.near * parameters.far / (z * range + parameters.near);
+        // godot's depth is 1 at the near plane. this is 0 at the camera and 1 at the far plane
+        float distance = parameters.orthographic != 0 ? 1.0 - z / parameters.depth_row.y : parameters.depth_row.x / (z + parameters.depth_row.x);
         // unity keeps it in 10 bits, which decides what counts as in front of something else
-        float distance = round(clamp(meters / parameters.far, 0.0, 1.0) * 1023.0) / 1023.0;
+        distance = round(clamp(distance, 0.0, 1.0) * 1023.0) / 1023.0;
         imageStore(movement, pixel, vec4(result, distance, 0.0));
     }
 

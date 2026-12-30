@@ -150,8 +150,9 @@ public partial class MotionBlurVelocityEffect : CompositorEffect
         var distance = before.Origin.DistanceTo(now.Origin) / Scale;
         var angle = before.Basis.GetRotationQuaternion().AngleTo(now.Basis.GetRotationQuaternion());
         var jumps = distance > 0.3f + _lastDistance * 4f || angle > 0.35f + _lastAngle * 4f;
-        _lastDistance = distance;
-        _lastAngle = angle;
+        //the jump itself says nothing about the speed
+        _lastDistance = jumps ? 0f : distance;
+        _lastAngle = jumps ? 0f : angle;
         return jumps;
     }
 }
@@ -194,7 +195,8 @@ public static class MotionBlurDrawing
     {
         public Projection Reprojection;
         public Vector2I Size;
-        public float Limit, Scale, Near, Far;
+        public float Limit, Scale;
+        public Vector2 DepthRow;
         public int Orthographic, HasVelocity;
     }
     [StructLayout(LayoutKind.Sequential)]
@@ -285,7 +287,8 @@ public static class MotionBlurDrawing
             {
                 Reprojection = reprojection, Size = size, Limit = limit,
                 Scale = shutter * 0.5f, //half of it to each side
-                Near = projection.GetZNear(), Far = projection.GetZFar(), Orthographic = projection.IsOrthogonal() ? 1 : 0, HasVelocity = withObjects ? 1 : 0,
+                DepthRow = new Vector2(projection.Z.Z, projection.W.Z), //GetZNear and GetZFar are wrong for it, it's already converted for vulkan
+                Orthographic = projection.IsOrthogonal() ? 1 : 0, HasVelocity = withObjects ? 1 : 0,
             }, [Read(0, depth), Read(1, withObjects ? target.GetVelocityLayer(0) : depth), Write(2, result), Write(3, blockTexture)]);
             device.ComputeListAddBarrier(list);
         }
