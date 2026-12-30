@@ -17,6 +17,7 @@ public static class QaMotionBlur
     private static readonly Dictionary<StringName, Rid> Textures = new();
     private static bool _wanted;
     private static Vector2I _size;
+    public static Vector2 DepthRow;
 
     public static bool IsWanted(RenderSceneBuffersRD target) =>
         _wanted && target.GetRenderTarget() == RenderingServer.ViewportGetRenderTarget(Main.Instance.GetViewport().GetViewportRid());
@@ -45,6 +46,6 @@ public static class QaMotionBlur
         if (Textures.Count < 4) throw new InvalidOperationException("nothing was blurred");
         foreach (var (kind, texture) in Textures)
             File.WriteAllBytes(Path.Combine(folder, $"{name}.{kind}.raw"), SplatShaders.Device.TextureGetData(texture, 0));
-        return $"{_size.X} {_size.Y}";
+        return $"{_size.X} {_size.Y} near {DepthRow.Y / (1f + DepthRow.X)} far {DepthRow.Y / DepthRow.X}";
     }
 }

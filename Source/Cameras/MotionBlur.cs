@@ -28,6 +28,10 @@ public static class MotionBlur
     public static bool HasObjects = true;
 
     private static readonly Dictionary<Rid, MotionBlurEffect> Effects = new();
+    /// <summary>
+    /// Whether any camera needs to know how objects move
+    /// </summary>
+    public static bool NeedsObjects => HasObjects && Effects.Count > 0;
     private static readonly Lazy<Task> Loading = new(() => Task.Run(MotionBlurDrawing.LoadShaders));
 
     /// <summary>
@@ -105,7 +109,8 @@ public partial class MotionBlurVelocityEffect : CompositorEffect
 
     private readonly record struct View(Transform3D Transform, Projection Projection, Vector2I Size, int Space, int Frame);
     private View? _last;
-    private float _lastDistance, _lastAngle;
+    private Vector3 _lastMove;
+    private Quaternion _lastTurn = Quaternion.Identity;
     /// <summary>
     /// The frame that has something to blur
     /// </summary>
@@ -129,7 +134,8 @@ public partial class MotionBlurVelocityEffect : CompositorEffect
         _last = view;
         if (last is not { } before || before.Frame != view.Frame - 1 || before.Size != view.Size || before.Space != view.Space)
         {
-            _lastDistance = _lastAngle = 0f;
+            _lastMove = Vector3.Zero;
+            _lastTurn = Quaternion.Identity;
             return;
         }
         if (IsJump(before.Transform, view.Transform) || !MotionBlur.IsLoaded) return;
@@ -147,12 +153,12 @@ public partial class MotionBlurVelocityEffect : CompositorEffect
     /// </summary>
     private bool IsJump(Transform3D before, Transform3D now)
     {
-        var distance = before.Origin.DistanceTo(now.Origin) / Scale;
-        var angle = before.Basis.GetRotationQuaternion().AngleTo(now.Basis.GetRotationQuaternion());
-        var jumps = distance > 0.3f + _lastDistance * 4f || angle > 0.35f + _lastAngle * 4f;
-        //the jump itself says nothing about the speed
-        _lastDistance = jumps ? 0f : distance;
-        _lastAngle = jumps ? 0f : angle;
+        //compared to the last movement, so fast ones are only left out in the frame they start
+        var move = (now.Origin - before.Origin) / Scale;
+        var turn = (now.Basis.GetRotationQuaternion() * before.Basis.GetRotationQuaternion().Inverse()).Normalized();
+        var jumps = move.DistanceTo(_lastMove) > 0.3f + _lastMove.Length() || turn.AngleTo(_lastTurn) > 0.35f + _lastTurn.AngleTo(Quaternion.Identity);
+        _lastMove = move;
+        _lastTurn = turn;
         return jumps;
     }
 }
@@ -292,7 +298,11 @@ public static class MotionBlurDrawing
             }, [Read(0, depth), Read(1, withObjects ? target.GetVelocityLayer(0) : depth), Write(2, result), Write(3, blockTexture)]);
             device.ComputeListAddBarrier(list);
         }
-        if (QaMotionBlur.IsWanted(target)) Velocity(QaMotionBlur.Keep(target, QaMotionBlur.CameraName, size), false);
+        if (QaMotionBlur.IsWanted(target))
+        {
+            QaMotionBlur.DepthRow = new Vector2(projection.Z.Z, projection.W.Z);
+            Velocity(QaMotionBlur.Keep(target, QaMotionBlur.CameraName, size), false);
+        }
         Velocity(movement, hasVelocity);
         Dispatch(list, _tiles, tiles, new TileParameters { Size = tiles, Step = blocksPerTile, Count = blocksPerTile, Preference = 1f }, [Read(0, blockTexture), Write(1, tileTexture)]);
         device.ComputeListAddBarrier(list);
@@ -333,6 +343,9 @@ public static class MotionBlurDrawing
     {
         var device = SplatShaders.Device;
         var set = SafeCalls.Call(uniforms, i => UniformSetCacheRD.GetCache(program.shader, 0, i));
+        //otherwise they pile up until the garbage collector runs
+        foreach (var uniform in uniforms) uniform.Dispose();
+        ((global::Godot.Collections.Array)uniforms).Dispose();
         var bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in parameters));
         device.ComputeListBindComputePipeline(list, program.pipeline);
         device.ComputeListBindUniformSet(list, set, 0);

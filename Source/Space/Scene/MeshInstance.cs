@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Renderite.Godot.Source.Cameras;
 using Renderite.Shared;
 
 namespace Renderite.Godot.Source.Scene;
@@ -433,7 +434,7 @@ public class MeshInstance : AssetSceneInstance
         base.UpdateTransform();
         ReflectionProbes.Invalidate(this);
         foreach (var layer in _layers) RenderingServer.InstanceSetTransform(layer, GlobalTransform);
-        if (HasObjectMotion && _materialsHaveMotion) return;
+        if (HasObjectMotion && _materialsHaveMotion || !MotionBlur.NeedsObjects) return;
         RenderingServer.InstanceTeleport(InstanceRid);
         foreach (var layer in _layers) RenderingServer.InstanceTeleport(layer);
     }
