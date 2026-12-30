@@ -294,6 +294,7 @@ public sealed class TaskPicture : ILodCamera
             RenderingServer.CameraSetTransform(camera, IsPanorama ? new Transform3D(Faces[i], transform.Origin) : transform);
             RenderingServer.CameraSetEnvironment(camera, !isSky ? _environment.GetRid() : parameters.postProcessing ? PostProcessing.GetSky(_viewSize) : new Rid());
             ViewContexts.Set(camera, RenderingContext.RenderToAsset, mask, true, exclusion);
+            ScreenReflections.Set(camera, parameters.postProcessing && parameters.screenSpaceReflections && !orthographic, true);
             RenderingServer.ViewportSetTransparentBackground(_viewports[i], !isSky);
             RenderingServer.ViewportSetScreenSpaceAA(_viewports[i], parameters.postProcessing ? RenderingServer.ViewportScreenSpaceAA.Smaa : RenderingServer.ViewportScreenSpaceAA.Disabled);
             RenderingServer.ViewportSetUpdateMode(_viewports[i], RenderingServer.ViewportUpdateMode.Once);
@@ -314,7 +315,11 @@ public sealed class TaskPicture : ILodCamera
     {
         _lodView = null;
         Scene.LodCameras.Release(this);
-        foreach (var camera in _cameras) ViewContexts.Remove(camera);
+        foreach (var camera in _cameras)
+        {
+            ScreenReflections.Set(camera, false);
+            ViewContexts.Remove(camera);
+        }
     }
 
     public void Free()

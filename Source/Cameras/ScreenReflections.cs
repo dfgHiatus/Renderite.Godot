@@ -21,15 +21,20 @@ public static class ScreenReflections
     public static readonly StringName ParameterName = "renderite_surface_data";
 
     private static readonly HashSet<Rid> Cameras = [];
+    private static readonly HashSet<Rid> Lasting = [];
     private static ScreenReflectionsEffect _effect;
     private static bool _enabled;
 
     /// <summary>
     /// Only for cameras with a perspective projection, unity doesn't use deferred rendering for others. Main thread only
     /// </summary>
-    public static void Set(Rid camera, bool enabled)
+    /// <param name="once">For a single picture. It waits until the shaders are loaded, and materials that unity draws after the reflections
+    /// aren't marked if they weren't before, because that changes their shaders</param>
+    public static void Set(Rid camera, bool enabled, bool once = false)
     {
         if (SplatShaders.Device is null) return;
+        if (enabled && !once ? Lasting.Add(camera) : Lasting.Remove(camera)) SplatMarks.SetNeeded(CameraEffect.Reflections, Lasting.Count > 0);
+        if (enabled && once) ScreenReflectionsEffect.Load();
         if (enabled ? !Cameras.Add(camera) : !Cameras.Remove(camera)) return;
         if (enabled) _effect ??= new ScreenReflectionsEffect();
         CameraEffects.Set(camera, CameraEffect.Reflections, enabled ? _effect : null);
@@ -46,9 +51,7 @@ public static class ScreenReflections
         foreach (var camera in Cameras.ToArray()) Set(camera, false);
         _effect?.Dispose();
         _effect = null;
-        if (!ScreenReflectionsEffect.Sampler.IsValid) return;
-        SplatShaders.Device.FreeRid(ScreenReflectionsEffect.Sampler);
-        ScreenReflectionsEffect.Sampler = new Rid();
+        ScreenReflectionsEffect.FreeShared();
     }
 }
 
@@ -56,11 +59,12 @@ public partial class ScreenReflectionsEffect : CompositorEffect
 {
     private static readonly Lazy<(Rid shader, Rid pipeline)[]> Shaders = new(() =>
         new[] { "ReflectionsTrace", "ReflectionsHistory", "ReflectionsBlur", "ReflectionsComposite" }.Select(SplatShaders.LoadCompute).ToArray());
+    private static readonly Lazy<Rid> MarkShader = new(() => SplatShaders.Load("ReflectionsMark"));
     private static readonly Lazy<Task> Loading = new(() => Task.Run(() =>
     {
         try
         {
-            _ = Shaders.Value;
+            _ = (Shaders.Value, MarkShader.Value);
         }
         catch (Exception ex)
         {
@@ -69,11 +73,24 @@ public partial class ScreenReflectionsEffect : CompositorEffect
         }
     }));
 
+    public static void Load()
+    {
+        try
+        {
+            Loading.Value.Wait();
+        }
+        catch (AggregateException)
+        {
+            //already in the log
+        }
+    }
+
     private const Device.DataFormat Format = Device.DataFormat.R16G16B16A16Sfloat;
     private const int GroupSize = 8;
     private static readonly StringName ForwardContext = "forward_clustered", SpecularName = "specular", NormalName = "normal_roughness";
-    private static readonly StringName Context = "screen_reflections", TracedName = "traced", HistoryName = "history", ResultName = "result", BlurName = "blur";
-    internal static Rid Sampler;
+    private static readonly StringName Context = "screen_reflections", TracedName = "traced", HistoryName = "history", ResultName = "result", BlurName = "blur", MarksName = "marks";
+    private static readonly Dictionary<long, Rid> MarkPipelines = new();
+    private static Rid _sampler, _noMarks;
 
     public ScreenReflectionsEffect()
     {
@@ -106,8 +123,11 @@ public partial class ScreenReflectionsEffect : CompositorEffect
         if (!Loading.Value.IsCompletedSuccessfully) return;
         var screen = target.GetInternalSize();
         if (screen.X <= 0 || screen.Y <= 0) return;
-        if (!Sampler.IsValid)
-            Sampler = SafeCalls.Call(new RDSamplerState { MinFilter = Device.SamplerFilter.Linear, MagFilter = Device.SamplerFilter.Linear, MipFilter = Device.SamplerFilter.Linear, MaxLod = 16f }, i => SplatShaders.Device.SamplerCreate(i));
+        if (!_sampler.IsValid)
+        {
+            _noMarks = SplatShaders.Device.CreateTexture(new RDTextureFormat { Format = Device.DataFormat.R8Unorm, Width = 1, Height = 1, UsageBits = Device.TextureUsageBits.SamplingBit }, [new byte[1]]);
+            _sampler = SafeCalls.Call(new RDSamplerState { MinFilter = Device.SamplerFilter.Linear, MagFilter = Device.SamplerFilter.Linear, MipFilter = Device.SamplerFilter.Linear, MaxLod = 16f }, i => SplatShaders.Device.SamplerCreate(i));
+        }
 
         //half of the power of two that's nearest to the height
         var height = Mathf.Min(screen.X, screen.Y);
@@ -144,7 +164,9 @@ public partial class ScreenReflectionsEffect : CompositorEffect
             Rid color = target.GetColorLayer(view), depth = target.GetDepthLayer(view), velocity = target.GetVelocityLayer(view);
             Rid specular = target.GetTextureSlice(ForwardContext, SpecularName, view, 0, 1, 1), normal = target.GetTextureSlice(ForwardContext, NormalName, view, 0, 1, 1);
 
-            Dispatch(0, square, ToConstants(parameters), [color, specular, depth, normal], [Own(TracedName)]);
+            var marks = SplatMarks.Enabled ? DrawMarks(target, view, screen) : _noMarks;
+
+            Dispatch(0, square, ToConstants(parameters), [color, specular, depth, normal, marks], [Own(TracedName)]);
             Dispatch(1, square, [(uint)size, hasHistory ? 1u : 0u, 0, 0], [Own(TracedName), Own(HistoryName), velocity], [Own(ResultName)]);
             SplatShaders.Device.TextureCopy(Own(ResultName), Own(HistoryName), Vector3.Zero, Vector3.Zero, new Vector3(size, size, 1), 0, 0, 0, 0);
             for (var i = 0; i < levels; i++)
@@ -153,10 +175,49 @@ public partial class ScreenReflectionsEffect : CompositorEffect
                 Dispatch(2, half, [(uint)half.X, (uint)half.Y, 1, 0], [Own(ResultName, i)], [Own(BlurName, i)]);
                 Dispatch(2, result, [(uint)result.X, (uint)result.Y, 0, 1], [Own(BlurName, i)], [Own(ResultName, i + 1)]);
             }
-            Dispatch(3, screen, ToConstants(parameters with { SizeOrLevels = levels }), [depth, normal, Own(ResultName, 0, levels + 1)], [color, specular]);
+            Dispatch(3, screen, ToConstants(parameters with { SizeOrLevels = levels }), [depth, normal, Own(ResultName, 0, levels + 1), marks], [color, specular]);
         }
     }
     private static uint[] ToConstants(Parameters parameters) => MemoryMarshal.Cast<Parameters, uint>(new[] { parameters }).ToArray();
+
+    /// <summary>
+    /// What unity draws later can't be reflected and has no reflections
+    /// </summary>
+    private static Rid DrawMarks(RenderSceneBuffersRD target, uint view, Vector2I size)
+    {
+        var device = SplatShaders.Device;
+        target.CreateTexture(Context, MarksName, Device.DataFormat.R8Unorm, (uint)(Device.TextureUsageBits.ColorAttachmentBit | Device.TextureUsageBits.SamplingBit),
+            Device.TextureSamples.Samples1, size, target.GetViewCount(), 1, true, false);
+        var marks = target.GetTextureSlice(Context, MarksName, view, 0, 1, 1);
+        var framebuffer = FramebufferCacheRD.GetCacheMultipass([marks, target.GetDepthLayer(view)], [], 1);
+        var format = device.FramebufferGetFormat(framebuffer);
+        if (!MarkPipelines.TryGetValue(format, out var pipeline))
+        {
+            var stencil = new RDPipelineDepthStencilState { EnableDepthTest = false, EnableDepthWrite = false, EnableStencil = true };
+            stencil.FrontOpCompare = stencil.BackOpCompare = Device.CompareOperator.Equal;
+            stencil.FrontOpReference = stencil.BackOpReference = SplatMarks.Value;
+            stencil.FrontOpCompareMask = stencil.BackOpCompareMask = 255;
+            stencil.FrontOpPass = stencil.BackOpPass = stencil.FrontOpFail = stencil.BackOpFail = stencil.FrontOpDepthFail = stencil.BackOpDepthFail = Device.StencilOperation.Keep;
+            var blend = new RDPipelineColorBlendState { Attachments = [new RDPipelineColorBlendStateAttachment()] };
+            MarkPipelines[format] = pipeline = device.CreateRenderPipeline(MarkShader.Value, format, new RDPipelineMultisampleState(), stencil, blend);
+        }
+        var list = device.DrawListBegin(framebuffer, Device.DrawFlags.ClearColor0, [new Color(0f, 0f, 0f, 0f)]);
+        device.DrawListBindRenderPipeline(list, pipeline);
+        device.DrawListDraw(list, false, 1, 3);
+        device.DrawListEnd();
+        return marks;
+    }
+
+    /// <summary>
+    /// Only for closing
+    /// </summary>
+    internal static void FreeShared()
+    {
+        if (!_sampler.IsValid) return;
+        SplatShaders.Device.FreeRid(_noMarks);
+        SplatShaders.Device.FreeRid(_sampler);
+        _noMarks = _sampler = new Rid();
+    }
 
     /// <summary>
     /// The textures are the first bindings of the shader, the images it writes to the last ones
@@ -166,7 +227,7 @@ public partial class ScreenReflectionsEffect : CompositorEffect
         var device = SplatShaders.Device;
         var (shader, pipeline) = Shaders.Value[index];
         var uniforms = new global::Godot.Collections.Array<RDUniform>();
-        foreach (var texture in textures) uniforms.Add(SplatShaders.Uniform(uniforms.Count, Sampler, texture));
+        foreach (var texture in textures) uniforms.Add(SplatShaders.Uniform(uniforms.Count, _sampler, texture));
         foreach (var image in images) uniforms.Add(SplatShaders.Uniform(uniforms.Count, image, Device.UniformType.Image));
         var set = SafeCalls.Call(uniforms, i => UniformSetCacheRD.GetCache(shader, 0, i));
         var list = device.ComputeListBegin();

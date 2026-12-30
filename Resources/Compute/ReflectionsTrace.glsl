@@ -11,7 +11,8 @@ layout(set = 0, binding = 0) uniform sampler2D diffuse_light;
 layout(set = 0, binding = 1) uniform sampler2D specular_light; // the probes' reflections, and the code for the specular color
 layout(set = 0, binding = 2) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 3) uniform sampler2D normal_buffer;
-layout(set = 0, binding = 4, rgba16f) uniform restrict writeonly image2D result;
+layout(set = 0, binding = 4) uniform sampler2D marks; // what unity draws after the reflections
+layout(set = 0, binding = 5, rgba16f) uniform restrict writeonly image2D result;
 
 layout(push_constant, std430) uniform Parameters
 {
@@ -27,9 +28,13 @@ const int STEPS = 32;
 const float STRIDE = 16.0;
 const float VIGNETTE = 0.5;
 
+bool IsMarked(vec2 uv)
+{
+    return textureLod(marks, uv, 0.0).r > 0.5;
+}
 float Depth(vec2 uv)
 {
-    return texelFetch(depth_buffer, clamp(ivec2(uv * screen_size), ivec2(0), ivec2(screen_size) - 1), 0).r;
+    return IsMarked(uv) ? 0.0 : texelFetch(depth_buffer, clamp(ivec2(uv * screen_size), ivec2(0), ivec2(screen_size) - 1), 0).r;
 }
 float ViewZ(float depth)
 {
@@ -51,6 +56,8 @@ vec2 ToPixel(vec3 position)
 // probes' reflection is used where rays hit nothing: 3/4 without lights and everything with any. Nearly everything has a light
 vec4 SceneColor(vec2 uv)
 {
+    // here it isn't known what's behind it
+    if (IsMarked(uv)) return vec4(0.0, 0.0, 0.0, 2.0);
     if (Depth(uv) <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
     return vec4(min(textureLod(diffuse_light, uv, 0.0).rgb + textureLod(specular_light, uv, 0.0).rgb, vec3(65000.0)), 2.0);
 }

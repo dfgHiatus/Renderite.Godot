@@ -50,6 +50,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         _texture?.SetFlipU(false);
         _texture?.Attach(_camera, IsDrawing, GetTarget());
         UpdateCullMask();
+        UpdateReflections();
     }
 
     private CameraTarget GetTarget()
@@ -63,6 +64,7 @@ public class CameraInstance : SceneInstance, ILodCamera
     }
     private bool IsDrawing => _state.enabled && _texture is not null && Base.IsVisibleInTree();
     private uint CullMask => _mask != 0 ? _mask : TransformNode.DefaultMask | (_state.renderPrivateUI ? TransformNode.PrivateMask : 0);
+    private void UpdateReflections() => ScreenReflections.Set(_camera, IsDrawing && _state is { postprocessing: true, screenSpaceReflections: true, forwardOnly: false, projection: not CameraProjection.Orthographic });
     private void UpdateCullMask() => ViewContexts.Set(_camera, RenderingContext.Camera, CullMask, IsDrawing, _exclusion);
 
     private uint _lodMask;
@@ -224,6 +226,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         if (!InstanceValid) return;
         _texture?.SetEnabled(_camera, IsDrawing);
         UpdateCullMask();
+        UpdateReflections();
     }
 
     public override void Cleanup()
@@ -234,6 +237,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         SetSelective([], []);
         UpdateBackdrops();
         base.Cleanup();
+        ScreenReflections.Set(_camera, false);
         ViewContexts.Remove(_camera);
         RenderingServer.FreeRid(_camera);
         _environment = null;

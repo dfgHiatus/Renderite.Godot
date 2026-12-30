@@ -9,8 +9,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 1) uniform sampler2D normal_buffer;
 layout(set = 0, binding = 2) uniform sampler2D reflections;
-layout(set = 0, binding = 3, rgba16f) uniform restrict image2D diffuse_light;
-layout(set = 0, binding = 4, rgba16f) uniform restrict image2D specular_light;
+layout(set = 0, binding = 3) uniform sampler2D marks;
+layout(set = 0, binding = 4, rgba16f) uniform restrict image2D diffuse_light;
+layout(set = 0, binding = 5, rgba16f) uniform restrict image2D specular_light;
 
 layout(push_constant, std430) uniform Parameters
 {
@@ -44,9 +45,9 @@ void main()
     color.rgb += specular.rgb;
     if (depth > 0.0) color.a = 1.0; // godot leaves it at 0 when it draws the specular light separately
 
-    if (depth > 0.0 && specular.a < 0.0)
+    vec2 uv = (vec2(pixel) + 0.5) / screen_size;
+    if (depth > 0.0 && specular.a < 0.0 && textureLod(marks, uv, 0.0).r < 0.5)
     {
-        vec2 uv = (vec2(pixel) + 0.5) / screen_size;
         float z = -depth_projection.y / (depth + depth_projection.x);
         vec3 view = -normalize(vec3(((uv * 2.0 - 1.0) * -z - z * projection.yw) / projection.xz, z));
         vec4 surface = texelFetch(normal_buffer, pixel, 0);

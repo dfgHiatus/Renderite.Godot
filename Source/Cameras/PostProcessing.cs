@@ -10,7 +10,7 @@ namespace Renderite.Godot.Source.Cameras;
 /// <summary>
 /// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport
 /// </summary>
-//TODO: ambient occlusion, screen space reflections, motion blur
+//TODO: ambient occlusion, motion blur
 public static class PostProcessing
 {
     /// <summary>
@@ -95,7 +95,7 @@ public static class PostProcessing
     /// <summary>
     /// Can be called on any thread
     /// </summary>
-    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig { bloomIntensity = config.bloomIntensity, antialiasing = config.antialiasing };
+    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig { bloomIntensity = config.bloomIntensity, antialiasing = config.antialiasing, screenSpaceReflections = config.screenSpaceReflections };
 
     /// <summary>
     /// Call this once per frame, on the main thread
@@ -110,6 +110,10 @@ public static class PostProcessing
             _config = config;
         }
         if (_config is null) return;
+        //unity's renderer turns the reflections off for SMAA in VR. not for the dash, they don't change it
+        var output = HeadOutputManager.Instance;
+        ScreenReflections.Set(output.Camera.GetCameraRid(), !vrActive && _config.screenSpaceReflections);
+        if (vrActive) ScreenReflections.Set(output.ActiveCamera.GetCameraRid(), _config.screenSpaceReflections && _config.antialiasing is not AntiAliasingMethod.SMAA);
         //unity draws the dash with another camera without effects. here they would make its text blurry
         var isOff = vrActive || spaces.Any(i => i.IsActive && i.Meshes.Any(IsOverlay));
         var size = (Vector2I)camera.GetViewport().GetVisibleRect().Size;
