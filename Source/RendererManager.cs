@@ -11,9 +11,11 @@ using Renderite.Shared;
 using Renderite.Godot.Source.SharedMemory;
 using Cloudtoid.Interprocess;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
 
 namespace Renderite.Godot.Source;
 
@@ -41,6 +43,15 @@ public partial class RendererManager : Node
 
     public int LastFrameIndex { get; private set; } = -1;
     private volatile FrameSubmitData _frameData;
+    private readonly AutoResetEvent _frameArrived = new(false);
+    [DllImport("kernel32")]
+    private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
+    private void WaitForFrame(int milliseconds)
+    {
+        //WaitOne can handle window messages while it waits on windows' main thread, in the middle of a frame
+        if (OperatingSystem.IsWindows()) WaitForSingleObject(_frameArrived.SafeWaitHandle, (uint)milliseconds);
+        else _frameArrived.WaitOne(milliseconds);
+    }
 
     public override void _Ready()
     {
@@ -218,7 +229,8 @@ public partial class RendererManager : Node
         {
             if (_bootstrapper.ResoniteQuit)
                 return;
-        } // Maybe don't tight loop here?
+            WaitForFrame(50); //only so long to notice that resonite quit
+        }
 
         if (_frameData != null)
         {
@@ -418,6 +430,7 @@ public partial class RendererManager : Node
                     break;
                 case FrameSubmitData submitData:
                     _frameData = submitData;
+                    _frameArrived.Set();
                     break;
                 case FreeSharedMemoryView freeSharedMemoryView:
                     SharedMemory.ReleaseView(freeSharedMemoryView.bufferId);

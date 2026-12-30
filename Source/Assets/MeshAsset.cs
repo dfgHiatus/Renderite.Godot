@@ -83,7 +83,16 @@ public class MeshAsset
             return (built.arrays, built.format, RenderingServer.PrimitiveType.Triangles, sources);
         }
 
-        public Array GetSurface(int surface) => Surfaces is null ? RenderingServer.MeshSurfaceGetArrays(Mesh, surface) : Surfaces[surface];
+        /// <summary>
+        /// Whether something needed the arrays, but they weren't kept
+        /// </summary>
+        public bool WasReadBack { get; private set; }
+        public Array GetSurface(int surface)
+        {
+            if (Surfaces is not null) return Surfaces[surface];
+            WasReadBack = true;
+            return RenderingServer.MeshSurfaceGetArrays(Mesh, surface);
+        }
 
         public void Free()
         {
@@ -121,6 +130,7 @@ public class MeshAsset
         if (Interlocked.Exchange(ref _uploaded, null) is { } uploaded)
         {
             var old = _content;
+            if (old.WasReadBack) _keepArrays = true;
             _content = uploaded;
             foreach (var (variant, mesh) in _variantMeshes) BuildVariantMesh(variant, mesh);
             if (!_unloaded) MeshChanged.Invoke();
@@ -174,6 +184,8 @@ public class MeshAsset
     /// and uploaded again whenever it changes, and avatars often have several transparent surfaces
     /// </summary>
     private static bool KeepsArrays(int surfaces, int vertices, bool skinned) => surfaces > 1 && (vertices <= 16384 || skinned) || surfaces > MaxSurfaces;
+    //reading them back waits for the graphics card, which must not happen every frame for meshes that always change
+    private volatile bool _keepArrays;
     //the variant that layers were requested for (as int, -1 for none), so later uploads can prepare them on their own thread
     private volatile int _layerVariant = -1;
 
@@ -188,6 +200,7 @@ public class MeshAsset
     }
     private static Rid GetLayerMesh(Content content, MeshVariant variant, int surface)
     {
+        if (variant is MeshVariant.Default && surface == 0 && content.Formats.Count == 1) return content.Mesh; //it would be the same
         if (content.Layers.TryGetValue((variant, surface), out var mesh)) return mesh;
         content.Layers[(variant, surface)] = mesh = RenderingServer.MeshCreate();
         if (surface >= 0 && surface < content.Formats.Count) AddVariantSurface(content, variant, mesh, surface);
@@ -938,7 +951,7 @@ public class MeshAsset
                 }
 
             content.Blendshapes = usesPosition ? MeshBlendshapes.Read(meshBuffer) : null;
-            if (KeepsArrays(indexList.Count, vertCount, boneCount > 0) || content.Blendshapes is not null)
+            if (_keepArrays || KeepsArrays(indexList.Count, vertCount, boneCount > 0) || content.Blendshapes is not null)
                 content.Surfaces = SplitSurfaces(baseArray, indexList, form);
             if (content.Blendshapes is not null) content.SurfaceStarts = indexList.Select(i => i.Min()).ToArray();
 
