@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
+using Renderite.Godot.Source.Cameras;
 using Renderite.Godot.Source.Scene;
 using Renderite.Shared;
 using File = System.IO.File;
@@ -107,6 +108,12 @@ public partial class QaMode : Node
                 return $"{RendererManager.Instance.LastFrameIndex} {_uploads}";
             case "speed":
                 return await MeasureSpeed();
+            case "reflections": //reflections true replaces the user's setting, without changing it
+                ScreenReflections.TestEnabled = bool.Parse(command[1]);
+                await WaitForHost();
+                return "";
+            case "gpu":
+                return await MeasureGraphicsCard();
             case "key":
                 await PressKeys(command[1].Split('+').Select(i => Enum.Parse<Key>(i, true)).ToArray());
                 return "";
@@ -158,6 +165,23 @@ public partial class QaMode : Node
         }
         var draws = Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame);
         return System.FormattableString.Invariant($"{times.Average():0.00} {times.Max():0.00} {draws}");
+    }
+
+    /// <summary>
+    /// Median time in ms the graphics card needs for the main view
+    /// </summary>
+    private async Task<string> MeasureGraphicsCard()
+    {
+        var viewport = GetViewport().GetViewportRid();
+        RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
+        var times = new List<double>();
+        for (var i = 0; i < 130; i++)
+        {
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            if (i >= 10) times.Add(RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport)); //the results are a few frames old
+        }
+        RenderingServer.ViewportSetMeasureRenderTime(viewport, false);
+        return System.FormattableString.Invariant($"{times.Order().ElementAt(times.Count / 2):0.000}");
     }
 
     private async Task PressKeys(Key[] keys)

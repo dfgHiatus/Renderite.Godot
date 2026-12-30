@@ -22,6 +22,10 @@ public static class ScreenReflections
 
     private static readonly HashSet<Rid> Cameras = [];
     private static readonly HashSet<Rid> Lasting = [];
+    /// <summary>
+    /// Replaces the user's setting in QA mode
+    /// </summary>
+    public static bool? TestEnabled;
     private static ScreenReflectionsEffect _effect;
     private static bool _enabled;
 
