@@ -118,8 +118,7 @@ public static class SplatDrawing
     {
         if (!IsSupported) return;
         Current.Clear();
-        if (!IsLoaded) return;
-        foreach (var space in spaces)
+        foreach (var space in IsLoaded ? spaces : [])
         {
             if (!space.IsActive) continue;
             foreach (var splats in space.GaussianSplats)
@@ -132,13 +131,18 @@ public static class SplatDrawing
 
         if (Current.Count == 0)
         {
-            //large clouds need a lot of memory and marks change shaders, that shouldn't happen every time one is hidden for a moment
-            if (!SplatCameras.Enabled || ++_framesWithout < 600) return;
             //the effects also clean up the marks, so they're needed until there are none
-            if (!SplatMarks.Set(false)) return;
-            SplatCameras.SetEnabled(false);
+            if (SplatMarks.NeededForEffects)
+            {
+                CreatePlaceholder();
+                SplatCameras.SetEnabled(true);
+                SplatMarks.Set(true);
+            }
+            if (!SplatCameras.Enabled || ++_framesWithout < 600) return;
+            //large clouds need a lot of memory and marks change shaders, that shouldn't happen every time one is hidden for a moment
             _buffers?.Free();
             _buffers = null;
+            if (!SplatMarks.NeededForEffects && SplatMarks.Set(false)) SplatCameras.SetEnabled(false);
             return;
         }
         _framesWithout = 0;
@@ -159,14 +163,16 @@ public static class SplatDrawing
                 return;
             }
         }
-        if (!_sampler.IsValid)
-        {
-            _sampler = SafeCalls.Call(new RDSamplerState(), i => SplatShaders.Device.SamplerCreate(i));
-            _placeholder = SplatShaders.Device.CreateTexture(new RDTextureFormat { Format = Device.DataFormat.R8G8B8A8Unorm, Width = 1, Height = 1, UsageBits = Device.TextureUsageBits.SamplingBit },
-                [new byte[4]]);
-        }
+        CreatePlaceholder();
         SplatCameras.SetEnabled(true);
         SplatMarks.Set(true);
+    }
+    private static void CreatePlaceholder()
+    {
+        if (_sampler.IsValid) return;
+        _sampler = SafeCalls.Call(new RDSamplerState(), i => SplatShaders.Device.SamplerCreate(i));
+        _placeholder = SplatShaders.Device.CreateTexture(new RDTextureFormat { Format = Device.DataFormat.R8G8B8A8Unorm, Width = 1, Height = 1, UsageBits = Device.TextureUsageBits.SamplingBit },
+            [new byte[4]]);
     }
 
     /// <summary>

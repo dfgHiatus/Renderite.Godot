@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+using Renderite.Godot.Source.Cameras;
 
 namespace Renderite.Godot.Source.Splats;
 
@@ -8,7 +10,8 @@ namespace Renderite.Godot.Source.Splats;
 /// it covers all splats, even ones in front of it. Godot draws everything opaque at once, so instead these materials mark their pixels
 /// in the stencil buffer. SplatDrawing leaves out the marked ones and removes the marks, before UI uses the stencil. Only the surface
 /// that's visible in the end writes the stencil, because godot draws the depth first.
-/// The materials need another shader for that, so they only have it while there are splats
+/// The materials need another shader for that, so they only have it while there are splats, or an effect that unity also draws before
+/// those materials (NeededForEffects). Such effects can read the marks at PostSky, SplatDrawing removes them afterwards
 /// </summary>
 public static class SplatMarks
 {
@@ -21,7 +24,21 @@ public static class SplatMarks
     private static volatile bool _enabled;
     private static Task _task = Task.CompletedTask;
 
-    public static bool Enabled => _enabled;
+    public static bool Enabled => _enabled || EnabledForTests;
+    /// <summary>
+    /// For QaOcclusion, which has no materials of the game
+    /// </summary>
+    public static bool EnabledForTests;
+    private static readonly HashSet<CameraEffect> Needing = [];
+    public static bool NeededForEffects => Needing.Count > 0;
+    /// <summary>
+    /// Call this if an effect other than splats needs the marks, or not anymore. Main thread only
+    /// </summary>
+    public static void SetNeeded(CameraEffect effect, bool needed)
+    {
+        if (needed) Needing.Add(effect);
+        else Needing.Remove(effect);
+    }
 
     /// <summary>
     /// Call this for materials with a queue above 2500, before MaterialInstance.UpdateSplatMark

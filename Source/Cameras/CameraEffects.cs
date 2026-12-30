@@ -11,8 +11,8 @@ namespace Renderite.Godot.Source.Cameras;
 /// </summary>
 public enum CameraEffect
 {
-    AmbientOcclusion,
     Reflections,
+    AmbientOcclusion,
     Splats,
     MotionBlur,
 }
