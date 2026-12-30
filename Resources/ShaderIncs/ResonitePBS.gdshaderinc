@@ -205,7 +205,7 @@ void light()
 
     float a = max(ROUGHNESS * ROUGHNESS, 0.002);
     float d = (nh * a * a - nh) * nh + 1.0;
-    float distribution = a * a / (PI * d * d);
+    float distribution = a * a / (PI * (d * d + 1e-7)); // unity adds this too, it limits the brightness of very sharp highlights
     float visibility = 0.5 / max(nl * (nv * (1.0 - a) + a) + nv * (nl * (1.0 - a) + a), 1e-5);
     vec3 fresnel = pbsSpecularColor + (1.0 - pbsSpecularColor) * pow(1.0 - lh, 5.0);
     reflected += incoming * distribution * visibility * fresnel * SPECULAR_AMOUNT;
