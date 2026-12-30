@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://d1o7x4q2n4hqr"
+path="res://.godot/imported/MotionBlurApply.glsl-b0e67deeaf5fb8220d9b06d9d557aa92.res"
+
+[deps]
+
+source_file="res://Resources/Compute/MotionBlurApply.glsl"
+dest_files=["res://.godot/imported/MotionBlurApply.glsl-b0e67deeaf5fb8220d9b06d9d557aa92.res"]
+
+[params]
+

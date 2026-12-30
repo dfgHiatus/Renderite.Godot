@@ -121,6 +121,14 @@ public partial class QaMode : Node
             case "look":
                 Input.ParseInputEvent(new InputEventMouseMotion { Device = Device, Relative = new Vector2(command[1].ToFloat(), command[2].ToFloat()) });
                 return "";
+            case "effects": //effects 0.5 1, the intensity of motion blur (camera: without moving objects) and of bloom, until the host sends new ones
+                Cameras.PostProcessing.Handle(new PostProcessingConfig { motionBlurIntensity = command[1].ToFloat(), bloomIntensity = command[2].ToFloat(), antialiasing = AntiAliasingMethod.SMAA });
+                Cameras.MotionBlur.HasObjects = command.ElementAtOrDefault(3) != "camera";
+                return "";
+            case "motion": //motion name, see QaMotionBlur
+                return await QaMotionBlur.Capture(this, _folder, command[1]);
+            case "gpu":
+                return await MeasureGpu();
             case "input": //input left_hand ax_button true, needs --stereo
                 Vr.FakeHeadset.Instance.SetInput(command[1], command[2], command[3]);
                 await WaitForHost();
@@ -158,6 +166,26 @@ public partial class QaMode : Node
         }
         var draws = Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame);
         return System.FormattableString.Invariant($"{times.Average():0.00} {times.Max():0.00} {draws}");
+    }
+
+    /// <summary>
+    /// Average time in ms the graphics card and the processor needed to draw the window, over 2 seconds
+    /// </summary>
+    private async Task<string> MeasureGpu()
+    {
+        var viewport = GetViewport().GetViewportRid();
+        RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
+        await ToSignal(GetTree().CreateTimer(0.5), SceneTreeTimer.SignalName.Timeout);
+        double gpu = 0, cpu = 0;
+        var count = 0;
+        for (var end = Time.GetTicksUsec() + 2_000_000; Time.GetTicksUsec() < end; count++)
+        {
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            gpu += RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport);
+            cpu += RenderingServer.ViewportGetMeasuredRenderTimeCpu(viewport);
+        }
+        RenderingServer.ViewportSetMeasureRenderTime(viewport, false);
+        return System.FormattableString.Invariant($"{gpu / count:0.000} {cpu / count:0.000} {count}");
     }
 
     private async Task PressKeys(Key[] keys)

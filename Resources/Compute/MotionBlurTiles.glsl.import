@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://clkr145m8ra0a"
+path="res://.godot/imported/MotionBlurTiles.glsl-0c9fa63946779004ad5e64e542705da2.res"
+
+[deps]
+
+source_file="res://Resources/Compute/MotionBlurTiles.glsl"
+dest_files=["res://.godot/imported/MotionBlurTiles.glsl-0c9fa63946779004ad5e64e542705da2.res"]
+
+[params]
+

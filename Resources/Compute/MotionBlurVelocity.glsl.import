@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://wwid528idukf"
+path="res://.godot/imported/MotionBlurVelocity.glsl-61053ad11d0aad238bb49c34a317d487.res"
+
+[deps]
+
+source_file="res://Resources/Compute/MotionBlurVelocity.glsl"
+dest_files=["res://.godot/imported/MotionBlurVelocity.glsl-61053ad11d0aad238bb49c34a317d487.res"]
+
+[params]
+

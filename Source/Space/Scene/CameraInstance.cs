@@ -46,6 +46,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         UpdateBackground();
         InstanceValid = true;
         UpdateTransform();
+        MotionBlur.Set(_camera, state.postprocessing && state.motionBlur && texture is not null, Scale);
         _transparent = state.clearMode is not CameraClearMode.Skybox && !HasOpaqueBackground;
         _texture?.SetFlipU(false);
         _texture?.Attach(_camera, IsDrawing, GetTarget());
@@ -234,6 +235,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         SetSelective([], []);
         UpdateBackdrops();
         base.Cleanup();
+        MotionBlur.Remove(_camera);
         ViewContexts.Remove(_camera);
         RenderingServer.FreeRid(_camera);
         _environment = null;
