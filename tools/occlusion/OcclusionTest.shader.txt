@@ -1,0 +1,28 @@
+// The materials of tools/occlusion.py, one shader per kind. KIND, QUEUE, STATE and SHADOW are replaced
+Shader "Occlusion/KIND"
+{
+    SubShader
+    {
+        Tags { "Queue" = "QUEUE" }
+        Cull Off
+        Pass
+        {
+            Tags { "LightMode" = "MODE" }
+            STATE
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            float4 _Value;
+            float4 vert(float4 vertex : POSITION) : SV_POSITION { return UnityObjectToClipPos(vertex); }
+            #ifdef IS_DEFERRED
+            struct GBuffer { half4 diffuse : SV_Target0; half4 specular : SV_Target1; half4 normal : SV_Target2; half4 emission : SV_Target3; };
+            GBuffer frag() { GBuffer o; o.diffuse = half4(0, 0, 0, 1); o.specular = 0; o.normal = half4(0.5, 1, 0.5, 1); o.emission = _Value; return o; }
+            #else
+            float4 frag() : SV_Target { return _Value; }
+            #endif
+            ENDCG
+        }
+        SHADOW
+    }
+}

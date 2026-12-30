@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b4qw8df5pae3x"
+path="res://.godot/imported/AoBlur.glsl-04c35b4fa9048788a8a7d5086d865ee7.res"
+
+[deps]
+
+source_file="res://Resources/Compute/AoBlur.glsl"
+dest_files=["res://.godot/imported/AoBlur.glsl-04c35b4fa9048788a8a7d5086d865ee7.res"]
+
+[params]
+

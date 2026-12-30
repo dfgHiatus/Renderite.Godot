@@ -294,6 +294,7 @@ public sealed class TaskPicture : ILodCamera
             RenderingServer.CameraSetTransform(camera, IsPanorama ? new Transform3D(Faces[i], transform.Origin) : transform);
             RenderingServer.CameraSetEnvironment(camera, !isSky ? _environment.GetRid() : parameters.postProcessing ? PostProcessing.GetSky(_viewSize) : new Rid());
             ViewContexts.Set(camera, RenderingContext.RenderToAsset, mask, true, exclusion);
+            AmbientOcclusion.Set(camera, parameters.postProcessing ? AmbientOcclusion.CameraIntensity : 0f, isPicture: true);
             RenderingServer.ViewportSetTransparentBackground(_viewports[i], !isSky);
             RenderingServer.ViewportSetScreenSpaceAA(_viewports[i], parameters.postProcessing ? RenderingServer.ViewportScreenSpaceAA.Smaa : RenderingServer.ViewportScreenSpaceAA.Disabled);
             RenderingServer.ViewportSetUpdateMode(_viewports[i], RenderingServer.ViewportUpdateMode.Once);

@@ -1,0 +1,41 @@
+// Shared by the ambient occlusion shaders, see AmbientOcclusion.cs.
+// Everything is calculated like in unity: y goes up, z away from the camera, and the depth is 1 at the near plane like in godot
+layout(push_constant, std430) uniform Parameters
+{
+    // position at a distance of 1 = uv * xy + zw
+    vec4 view_from_uv;
+    // distance = 1 / (depth * x + y), and z is the far plane
+    vec4 depth_scale;
+    // of the picture. the occlusion has half of it
+    vec2 size;
+    // half of how many pixels of the occlusion something 1 m wide has, at a distance of 1 m
+    float pixels_per_meter;
+    float intensity;
+    // the step to the next pixel for blurring. x is the level for AoDepth
+    vec2 direction;
+    vec2 padding;
+}
+parameters;
+
+const float SKY = 65504.0; // the distance is stored as part of the far plane, times the largest half float
+const float SKY_DEPTH = 1e-6;
+const float MIN_INTENSITY = 1e-4;
+
+float get_distance(float depth)
+{
+    return 1.0 / (depth * parameters.depth_scale.x + parameters.depth_scale.y);
+}
+// 0 up to 16 m, 1 from 144 m
+float get_fade(float dist)
+{
+    return clamp((dist - 16.0) / 128.0, 0.0, 1.0);
+}
+float get_intensity(float dist)
+{
+    return mix(parameters.intensity, 0.0, get_fade(dist));
+}
+// unity's uv start at the bottom
+vec2 flip(vec2 uv)
+{
+    return vec2(uv.x, 1.0 - uv.y);
+}

@@ -10,7 +10,7 @@ namespace Renderite.Godot.Source.Cameras;
 /// <summary>
 /// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport
 /// </summary>
-//TODO: ambient occlusion, screen space reflections, motion blur
+//TODO: screen space reflections, motion blur
 public static class PostProcessing
 {
     /// <summary>
@@ -95,7 +95,7 @@ public static class PostProcessing
     /// <summary>
     /// Can be called on any thread
     /// </summary>
-    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig { bloomIntensity = config.bloomIntensity, antialiasing = config.antialiasing };
+    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig { bloomIntensity = config.bloomIntensity, ambientOcclusionIntensity = config.ambientOcclusionIntensity, antialiasing = config.antialiasing };
 
     /// <summary>
     /// Call this once per frame, on the main thread
@@ -110,6 +110,8 @@ public static class PostProcessing
             _config = config;
         }
         if (_config is null) return;
+        //unlike bloom also in VR and behind the dash, like in unity. it's before everything transparent, so it doesn't change the dash
+        AmbientOcclusion.Set(HeadOutputManager.Instance.ActiveCamera.GetCameraRid(), AmbientOcclusion.TestIntensity ?? _config.ambientOcclusionIntensity, true);
         //unity draws the dash with another camera without effects. here they would make its text blurry
         var isOff = vrActive || spaces.Any(i => i.IsActive && i.Meshes.Any(IsOverlay));
         var size = (Vector2I)camera.GetViewport().GetVisibleRect().Size;

@@ -44,6 +44,7 @@ public class CameraInstance : SceneInstance, ILodCamera
             _texture = texture;
         }
         UpdateBackground();
+        AmbientOcclusion.Set(_camera, state.postprocessing && _texture is not null ? AmbientOcclusion.CameraIntensity : 0f);
         InstanceValid = true;
         UpdateTransform();
         _transparent = state.clearMode is not CameraClearMode.Skybox && !HasOpaqueBackground;

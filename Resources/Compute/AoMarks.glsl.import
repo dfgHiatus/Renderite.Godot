@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://h3ebjrvwrtkf"
+path="res://.godot/imported/AoMarks.glsl-4a688926abf35a94fc874f749f76d3ab.res"
+
+[deps]
+
+source_file="res://Resources/Compute/AoMarks.glsl"
+dest_files=["res://.godot/imported/AoMarks.glsl-4a688926abf35a94fc874f749f76d3ab.res"]
+
+[params]
+

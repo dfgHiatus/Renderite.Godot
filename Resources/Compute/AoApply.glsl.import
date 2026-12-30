@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://di6ey4glf7c0a"
+path="res://.godot/imported/AoApply.glsl-bb9059dfcf767c87f0d6d9d1a65088ac.res"
+
+[deps]
+
+source_file="res://Resources/Compute/AoApply.glsl"
+dest_files=["res://.godot/imported/AoApply.glsl-bb9059dfcf767c87f0d6d9d1a65088ac.res"]
+
+[params]
+

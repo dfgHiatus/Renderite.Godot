@@ -76,6 +76,7 @@ public static class ViewContexts
         Cameras.Remove(camera);
         CullMasks.Remove(camera);
         SplatCameras.Remove(camera);
+        AmbientOcclusion.Remove(camera);
         CameraEffects.Remove(camera);
         if (Active.Remove(camera)) _changed = true;
     }
