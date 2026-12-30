@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Godot;
 using Renderite.Shared;
 using Renderite.Godot.Source.Helpers;
@@ -131,11 +132,27 @@ public abstract class PointBufferInstance : RenderBufferInstance<PointData>
                 _bounds = bounds;
                 RenderingServer.MultimeshSetCustomAabb(_multimesh, bounds);
             }
-            RenderingServer.MultimeshSetBuffer(_multimesh, data.Buffer);
+            SetBuffer(data.Buffer);
         }
         if (count == _count) return;
         _count = count;
         RenderingServer.MultimeshSetVisibleInstances(_multimesh, count);
+    }
+
+    /// <summary>
+    /// Not with MultimeshSetBuffer, because godot would think that the particle with the same index was the same one in the last frame. When
+    /// one is gone others take its place, so the motion blur would see them jump. Like this they only move with the camera and their node
+    /// </summary>
+    private void SetBuffer(float[] data)
+    {
+        var buffer = RenderingServer.GetRenderingDevice() is null ? NullRid : RenderingServer.MultimeshGetBufferRdRid(_multimesh);
+        if (buffer == NullRid)
+        {
+            RenderingServer.MultimeshSetBuffer(_multimesh, data);
+            return;
+        }
+        var bytes = MemoryMarshal.AsBytes<float>(data);
+        RenderingServer.GetRenderingDevice().BufferUpdate(buffer, 0, (uint)bytes.Length, bytes);
     }
 
     /// <summary>

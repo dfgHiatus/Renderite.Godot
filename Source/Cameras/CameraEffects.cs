@@ -13,6 +13,7 @@ public enum CameraEffect
 {
     Reflections,
     AmbientOcclusion,
+    MotionBlurVelocity,
     Splats,
     MotionBlur,
 }

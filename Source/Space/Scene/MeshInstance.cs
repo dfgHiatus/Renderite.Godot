@@ -384,6 +384,7 @@ public class MeshInstance : AssetSceneInstance
             SetSortingOrder(Original.SortingOrder, Original._overlay);
         }
         ShadowCasting = Original.ShadowCasting;
+        HasObjectMotion = Original.HasObjectMotion;
         Probes = Original.Probes;
         BackdropMask = Original.BackdropMask;
         SetLodVisibility(Original.LodVisibility);
@@ -419,11 +420,19 @@ public class MeshInstance : AssetSceneInstance
         if (!IsCopy) base.BaseOnGlobalTransformChanged(obj); //UpdateCopy does it
     }
 
+    /// <summary>
+    /// Whether it's blurred when it moves by itself, not only when the camera does
+    /// </summary>
+    public bool HasObjectMotion = true;
+
     protected override void UpdateTransform()
     {
         base.UpdateTransform();
         ReflectionProbes.Invalidate(this);
         foreach (var layer in _layers) RenderingServer.InstanceSetTransform(layer, GlobalTransform);
+        if (HasObjectMotion) return;
+        RenderingServer.InstanceTeleport(InstanceRid);
+        foreach (var layer in _layers) RenderingServer.InstanceTeleport(layer);
     }
     protected override void UpdateLayerMask()
     {

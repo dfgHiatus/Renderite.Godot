@@ -121,6 +121,23 @@ public partial class QaMode : Node
             case "look":
                 Input.ParseInputEvent(new InputEventMouseMotion { Device = Device, Relative = new Vector2(command[1].ToFloat(), command[2].ToFloat()) });
                 return "";
+            case "pan": //pan 12 0 20 name motion, looks around by that much in every frame, and saves the last ones, and what the motion blur does
+                var step = new Vector2(command[1].ToFloat(), command[2].ToFloat());
+                var panning = true;
+                _ = Pan();
+                for (var i = 0; i < command[3].ToInt(); i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (command.ElementAtOrDefault(5) == "motion") await QaMotionBlur.Capture(this, _folder, command[4]);
+                await Capture(command[4], 3);
+                panning = false;
+                return "";
+                async Task Pan()
+                {
+                    while (panning)
+                    {
+                        Input.ParseInputEvent(new InputEventMouseMotion { Device = Device, Relative = step });
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    }
+                }
             case "effects": //effects 0.5 1, the intensity of motion blur (camera: without moving objects) and of bloom, until the host sends new ones
                 Cameras.PostProcessing.Handle(new PostProcessingConfig { motionBlurIntensity = command[1].ToFloat(), bloomIntensity = command[2].ToFloat(), antialiasing = AntiAliasingMethod.SMAA });
                 Cameras.MotionBlur.HasObjects = command.ElementAtOrDefault(3) != "camera";

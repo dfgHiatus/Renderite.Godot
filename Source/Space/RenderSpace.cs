@@ -335,7 +335,8 @@ public partial class RenderSpace : Node3D
             mesh.Mesh = RendererManager.Instance.AssetManager.GetMesh(assetId);
             mesh.SetSortingOrder(meshState.sortingOrder, IsOverlay);
             mesh.ShadowCasting = meshState.shadowCastMode.ToGodot();
-            //MotionVectorGenerationMode is ignored, seems unity specific
+            //TODO: NoMotion, godot can't exclude an object from the movement of the camera
+            mesh.HasObjectMotion = meshState.motionVectorMode is MotionVectorMode.Object;
             if (meshState.materialCount >= 0)
             {
                 var matArray = new MaterialInstance[meshState.materialCount];

@@ -11,8 +11,9 @@ using Device = Godot.RenderingDevice;
 namespace Renderite.Godot.Source.Cameras;
 
 /// <summary>
-/// Unity's motion blur. Godot has none, so it's a compositor effect after the transparent objects and before bloom, like in unity. Cameras
-/// without it have no effect, so it costs nothing then
+/// Unity's motion blur. Godot has none, so it's two compositor effects, at the same times as in unity: before the transparent objects one finds
+/// out how everything moves (so they're blurred like what's behind them), after them and before bloom the other one blurs the picture. Cameras
+/// without it have no effects, so it costs nothing then
 /// </summary>
 public static class MotionBlur
 {
@@ -24,7 +25,7 @@ public static class MotionBlur
     /// <summary>
     /// Whether things that move by themselves are blurred too, or only by the camera's movement
     /// </summary>
-    public static bool HasObjects = false;
+    public static bool HasObjects = true;
 
     private static readonly Dictionary<Rid, MotionBlurEffect> Effects = new();
     private static readonly Lazy<Task> Loading = new(() => Task.Run(MotionBlurDrawing.LoadShaders));
@@ -55,12 +56,13 @@ public static class MotionBlur
         {
             _ = Loading.Value;
             Effects[camera] = effect = new MotionBlurEffect();
+            CameraEffects.Set(camera, CameraEffect.MotionBlurVelocity, effect.Velocity);
             CameraEffects.Set(camera, CameraEffect.MotionBlur, effect);
         }
-        effect.Shutter = shutter;
-        if (effect.NeedsMotionVectors != HasObjects) effect.NeedsMotionVectors = HasObjects;
-        effect.Scale = scale > 0f && float.IsFinite(scale) ? scale : 1f;
-        effect.Space = space;
+        effect.Velocity.Shutter = shutter;
+        if (effect.Velocity.NeedsMotionVectors != HasObjects) effect.Velocity.NeedsMotionVectors = HasObjects;
+        effect.Velocity.Scale = scale > 0f && float.IsFinite(scale) ? scale : 1f;
+        effect.Velocity.Space = space;
     }
     /// <summary>
     /// The shaders are compiled in the background the first time, the picture just isn't blurred until then
@@ -70,7 +72,9 @@ public static class MotionBlur
     public static void Remove(Rid camera)
     {
         if (!Effects.Remove(camera, out var effect)) return;
+        CameraEffects.Set(camera, CameraEffect.MotionBlurVelocity, null);
         CameraEffects.Set(camera, CameraEffect.MotionBlur, null);
+        effect.Velocity.Dispose();
         effect.Dispose();
     }
 
@@ -85,9 +89,9 @@ public static class MotionBlur
 }
 
 /// <summary>
-/// The motion blur of one camera
+/// Finds out how far everything one camera sees has moved
 /// </summary>
-public partial class MotionBlurEffect : CompositorEffect
+public partial class MotionBlurVelocityEffect : CompositorEffect
 {
     /// <summary>
     /// In frames
@@ -102,10 +106,14 @@ public partial class MotionBlurEffect : CompositorEffect
     private readonly record struct View(Transform3D Transform, Projection Projection, Vector2I Size, int Space, int Frame);
     private View? _last;
     private float _lastDistance, _lastAngle;
+    /// <summary>
+    /// The frame that has something to blur
+    /// </summary>
+    public int ReadyFrame { get; private set; } = -1;
 
-    public MotionBlurEffect()
+    public MotionBlurVelocityEffect()
     {
-        EffectCallbackType = EffectCallbackTypeEnum.PostTransparent;
+        EffectCallbackType = EffectCallbackTypeEnum.PreTransparent;
         AccessResolvedDepth = true;
     }
 
@@ -128,7 +136,10 @@ public partial class MotionBlurEffect : CompositorEffect
         //relative to the camera, so it's exact far away from the origin too
         var reprojection = before.Projection * new Projection(before.Transform.AffineInverse() * view.Transform) * view.Projection.Inverse();
         if (reprojection.X.IsFinite() && reprojection.Y.IsFinite() && reprojection.Z.IsFinite() && reprojection.W.IsFinite())
-            MotionBlurDrawing.Draw(target, scene.GetCamProjection(), reprojection, view.Size, Shutter, NeedsMotionVectors);
+        {
+            MotionBlurDrawing.DrawVelocity(target, scene.GetCamProjection(), reprojection, view.Size, Shutter, NeedsMotionVectors);
+            ReadyFrame = view.Frame;
+        }
     }
 
     /// <summary>
@@ -142,6 +153,23 @@ public partial class MotionBlurEffect : CompositorEffect
         _lastDistance = distance;
         _lastAngle = angle;
         return jumps;
+    }
+}
+
+/// <summary>
+/// Blurs the picture of one camera
+/// </summary>
+public partial class MotionBlurEffect : CompositorEffect
+{
+    public readonly MotionBlurVelocityEffect Velocity = new();
+
+    public MotionBlurEffect() => EffectCallbackType = EffectCallbackTypeEnum.PostTransparent;
+
+    public override void _RenderCallback(int effectCallbackType, RenderData renderData)
+    {
+        if (Velocity.ReadyFrame != Engine.GetFramesDrawn()) return;
+        using var target = renderData.GetRenderSceneBuffers() as RenderSceneBuffersRD;
+        if (target is not null) MotionBlurDrawing.Blur(target, target.GetInternalSize());
     }
 }
 
@@ -185,7 +213,7 @@ public static class MotionBlurDrawing
 
     private static readonly StringName Context = "motion_blur", ColorName = "color", MovementName = "movement", BlocksName = "blocks", TilesName = "tiles", NeighborsName = "neighbors";
 
-    private static (Rid shader, Rid pipeline) _velocity, _tiles, _apply;
+    private static (Rid shader, Rid pipeline) _velocity, _tiles, _copy, _apply;
     private static Rid _linear, _nearest;
 
     public static void LoadShaders()
@@ -194,6 +222,7 @@ public static class MotionBlurDrawing
         {
             _velocity = SplatShaders.LoadCompute("MotionBlurVelocity");
             _tiles = SplatShaders.LoadCompute("MotionBlurTiles");
+            _copy = SplatShaders.LoadCompute("MotionBlurCopy");
             _apply = SplatShaders.LoadCompute("MotionBlurApply");
             _nearest = SafeCalls.Call(new RDSamplerState(), i => SplatShaders.Device.SamplerCreate(i));
             _linear = SafeCalls.Call(new RDSamplerState { MinFilter = Device.SamplerFilter.Linear, MagFilter = Device.SamplerFilter.Linear }, i => SplatShaders.Device.SamplerCreate(i));
@@ -218,67 +247,79 @@ public static class MotionBlurDrawing
         {
             //already printed
         }
-        foreach (var item in (Rid[])[_velocity.shader, _tiles.shader, _apply.shader, _nearest, _linear])
+        foreach (var item in (Rid[])[_velocity.shader, _tiles.shader, _copy.shader, _apply.shader, _nearest, _linear])
             if (item.IsValid) SplatShaders.Device.FreeRid(item);
+    }
+
+    private const Device.DataFormat ColorFormat = Device.DataFormat.R16G16B16A16Sfloat, VectorFormat = Device.DataFormat.R16G16Sfloat;
+    private static Rid Create(RenderSceneBuffersRD target, StringName name, Device.DataFormat format, Vector2I size) => target.CreateTexture(Context, name, format,
+        (uint)(Device.TextureUsageBits.StorageBit | Device.TextureUsageBits.SamplingBit), Device.TextureSamples.Samples1, size, 1, 1, true, false);
+
+    /// <summary>
+    /// The longest blur to each side in pixels, and the size of the tiles that share a direction, which is at least that
+    /// </summary>
+    private static (int limit, int blocksPerTile) GetReach(Vector2I size)
+    {
+        var limit = Math.Max((int)(size.Y * LongestBlur), 1);
+        return (limit, (limit - 1) / BlockSize + 1);
     }
 
     /// <param name="reprojection">From the clip space of this frame to the one of the last</param>
     /// <param name="shutter">In frames</param>
     /// <param name="hasVelocity">Whether godot has drawn how the objects move</param>
-    public static void Draw(RenderSceneBuffersRD target, Projection projection, Projection reprojection, Vector2I size, float shutter, bool hasVelocity)
+    public static void DrawVelocity(RenderSceneBuffersRD target, Projection projection, Projection reprojection, Vector2I size, float shutter, bool hasVelocity)
     {
-        var limit = (int)(size.Y * LongestBlur);
-        if (limit < 1) return;
-        var blocksPerTile = (limit - 1) / BlockSize + 1;
-        var tileSize = blocksPerTile * BlockSize;
-        var blocks = GetCount(size, BlockSize);
-        var tiles = GetCount(size, tileSize);
-
-        Rid Create(StringName name, Device.DataFormat format, Vector2I textureSize) => target.CreateTexture(Context, name, format,
-            (uint)(Device.TextureUsageBits.StorageBit | Device.TextureUsageBits.SamplingBit), Device.TextureSamples.Samples1, textureSize, 1, 1, true, false);
-        var colorCopy = Create(ColorName, Device.DataFormat.R16G16B16A16Sfloat, size);
-        var movement = Create(MovementName, Device.DataFormat.R16G16B16A16Sfloat, size);
-        var blockTexture = Create(BlocksName, Device.DataFormat.R16G16Sfloat, blocks);
-        var tileTexture = Create(TilesName, Device.DataFormat.R16G16Sfloat, tiles);
-        var neighborTexture = Create(NeighborsName, Device.DataFormat.R16G16Sfloat, tiles);
-        var color = target.GetColorLayer(0);
+        var (limit, blocksPerTile) = GetReach(size);
+        var tiles = GetCount(size, blocksPerTile * BlockSize);
+        var movement = Create(target, MovementName, ColorFormat, size);
+        var blockTexture = Create(target, BlocksName, VectorFormat, GetCount(size, BlockSize));
+        var tileTexture = Create(target, TilesName, VectorFormat, tiles);
+        var neighborTexture = Create(target, NeighborsName, VectorFormat, tiles);
         var depth = target.GetDepthLayer(0);
 
         var device = SplatShaders.Device;
         var list = device.ComputeListBegin();
-        var parameters = new VelocityParameters
+        void Velocity(Rid result, bool withObjects)
         {
-            Reprojection = reprojection, Size = size, Limit = limit,
-            Scale = shutter * 0.5f, //half of it to each side
-            Near = projection.GetZNear(), Far = projection.GetZFar(), Orthographic = projection.IsOrthogonal() ? 1 : 0, HasVelocity = hasVelocity ? 1 : 0,
-        };
-        Dispatch(list, _velocity, size, parameters, [Read(0, color), Read(1, depth), Read(2, hasVelocity ? target.GetVelocityLayer(0) : depth), Write(3, colorCopy), Write(4, movement), Write(5, blockTexture)]);
-        device.ComputeListAddBarrier(list);
+            Dispatch(list, _velocity, size, new VelocityParameters
+            {
+                Reprojection = reprojection, Size = size, Limit = limit,
+                Scale = shutter * 0.5f, //half of it to each side
+                Near = projection.GetZNear(), Far = projection.GetZFar(), Orthographic = projection.IsOrthogonal() ? 1 : 0, HasVelocity = withObjects ? 1 : 0,
+            }, [Read(0, depth), Read(1, withObjects ? target.GetVelocityLayer(0) : depth), Write(2, result), Write(3, blockTexture)]);
+            device.ComputeListAddBarrier(list);
+        }
+        if (QaMotionBlur.IsWanted(target)) Velocity(QaMotionBlur.Keep(target, QaMotionBlur.CameraName, size), false);
+        Velocity(movement, hasVelocity);
         Dispatch(list, _tiles, tiles, new TileParameters { Size = tiles, Step = blocksPerTile, Count = blocksPerTile, Preference = 1f }, [Read(0, blockTexture), Write(1, tileTexture)]);
         device.ComputeListAddBarrier(list);
         Dispatch(list, _tiles, tiles, new TileParameters { Size = tiles, Step = 1, Count = 3, Offset = -1, Preference = MiddlePreference }, [Read(0, tileTexture), Write(1, neighborTexture)]);
-        device.ComputeListAddBarrier(list);
-        Dispatch(list, _apply, size, new ApplyParameters { Size = size, TileSize = tileSize, Pairs = Pairs },
-            [SplatShaders.Uniform(0, _linear, colorCopy), Read(1, movement), Read(2, neighborTexture), Write(3, color)]);
-        if (QaMode.Enabled && QaMotionBlur.Wanted && target.GetRenderTarget() == RenderingServer.ViewportGetRenderTarget(Main.Instance.GetViewport().GetViewportRid())) Keep();
         device.ComputeListEnd();
-        return;
+    }
 
-        void Keep()
+    public static void Blur(RenderSceneBuffersRD target, Vector2I size)
+    {
+        var colorCopy = Create(target, ColorName, ColorFormat, size);
+        var movement = target.GetTextureSlice(Context, MovementName, 0, 0, 1, 1);
+        var color = target.GetColorLayer(0);
+        var device = SplatShaders.Device;
+        var list = device.ComputeListBegin();
+        void Copy(Rid from, Rid to)
         {
-            var kept = Array.ConvertAll(QaMotionBlur.Names, name => target.CreateTexture(QaMotionBlur.Context, name, Device.DataFormat.R16G16B16A16Sfloat,
-                (uint)(Device.TextureUsageBits.StorageBit | Device.TextureUsageBits.SamplingBit | Device.TextureUsageBits.CanCopyFromBit), Device.TextureSamples.Samples1, size, 1, 1, true, false));
-            for (var i = 0; i < 2; i++)
-            {
-                device.ComputeListAddBarrier(list);
-                var withObjects = i == 1 && hasVelocity;
-                Dispatch(list, _velocity, size, parameters with { HasVelocity = withObjects ? 1 : 0 },
-                    [Read(0, i == 0 ? color : colorCopy), Read(1, depth), Read(2, withObjects ? target.GetVelocityLayer(0) : depth), Write(3, kept[i == 0 ? 0 : 3]), Write(4, kept[i == 0 ? 1 : 2]), Write(5, blockTexture)]);
-            }
-            QaMotionBlur.Size = size;
-            QaMotionBlur.Textures = kept;
-            QaMotionBlur.Wanted = false;
+            Dispatch(list, _copy, size, 0, [Read(0, from), Write(1, to)]);
+            device.ComputeListAddBarrier(list);
         }
+        Copy(color, colorCopy);
+        Dispatch(list, _apply, size, new ApplyParameters { Size = size, TileSize = GetReach(size).blocksPerTile * BlockSize, Pairs = Pairs },
+            [SplatShaders.Uniform(0, _linear, colorCopy), Read(1, movement), Read(2, target.GetTextureSlice(Context, NeighborsName, 0, 0, 1, 1)), Write(3, color)]);
+        if (QaMotionBlur.IsWanted(target))
+        {
+            device.ComputeListAddBarrier(list);
+            Copy(colorCopy, QaMotionBlur.Keep(target, QaMotionBlur.InputName, size));
+            Copy(color, QaMotionBlur.Keep(target, QaMotionBlur.ResultName, size));
+            Copy(movement, QaMotionBlur.Keep(target, QaMotionBlur.ObjectsName, size));
+        }
+        device.ComputeListEnd();
     }
 
     private static Vector2I GetCount(Vector2I size, int part) => new((size.X + part - 1) / part, (size.Y + part - 1) / part);
@@ -292,7 +333,7 @@ public static class MotionBlurDrawing
         var bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in parameters));
         device.ComputeListBindComputePipeline(list, program.pipeline);
         device.ComputeListBindUniformSet(list, set, 0);
-        device.ComputeListSetPushConstant(list, bytes, (uint)bytes.Length);
+        if (parameters is not 0) device.ComputeListSetPushConstant(list, bytes, (uint)bytes.Length); //0 for shaders without any
         device.ComputeListDispatch(list, SplatShaders.Groups(size.X, 8), SplatShaders.Groups(size.Y, 8), 1);
     }
 }

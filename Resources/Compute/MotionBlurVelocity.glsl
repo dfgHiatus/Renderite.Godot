@@ -4,13 +4,11 @@
 // First step of the motion blur (MotionBlur.cs): how far every pixel moves while the shutter is open, and the longest movement of 8x8 pixels
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) uniform sampler2D color;
-layout(set = 0, binding = 1) uniform sampler2D depth;
-layout(set = 0, binding = 2) uniform sampler2D velocity;
-layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D color_copy;
+layout(set = 0, binding = 0) uniform sampler2D depth;
+layout(set = 0, binding = 1) uniform sampler2D velocity;
 // x and y: movement in pixels, z: distance from 0 to 1
-layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D movement;
-layout(rg16f, set = 0, binding = 5) uniform restrict writeonly image2D blocks;
+layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D movement;
+layout(rg16f, set = 0, binding = 3) uniform restrict writeonly image2D blocks;
 
 layout(push_constant, std430) uniform Parameters
 {
@@ -37,9 +35,9 @@ void main()
     {
         float z = texelFetch(depth, pixel, 0).r;
         vec2 moved = vec2(0.0);
-        // godot leaves 0 where nothing opaque was drawn
+        // godot's has both the movement of the camera and of the objects, but nothing for the sky
         if (parameters.has_velocity != 0 && z > 0.0) moved = texelFetch(velocity, pixel, 0).rg;
-        if (moved == vec2(0.0))
+        else
         {
             vec2 position = (vec2(pixel) + 0.5) / vec2(parameters.size) * 2.0 - 1.0;
             vec4 before = parameters.reprojection * vec4(position, z, 1.0);
@@ -56,7 +54,6 @@ void main()
         // unity keeps it in 10 bits, which decides what counts as in front of something else
         float distance = round(clamp(meters / parameters.far, 0.0, 1.0) * 1023.0) / 1023.0;
         imageStore(movement, pixel, vec4(result, distance, 0.0));
-        imageStore(color_copy, pixel, texelFetch(color, pixel, 0));
     }
 
     group[gl_LocalInvocationIndex] = result;
