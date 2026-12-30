@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using Renderite.Godot.Source.Cameras;
 
 namespace Renderite.Godot.Source.Splats;
 
@@ -29,15 +30,15 @@ public static class SplatCameras
     {
         Masks.Remove(camera);
         if (!Effects.Remove(camera, out var effect)) return;
-        RenderingServer.CameraSetCompositor(camera, new Rid());
-        effect.Free();
+        CameraEffects.Set(camera, CameraEffect.Splats, null);
+        effect.Dispose();
     }
     private static void Apply(Rid camera, uint mask)
     {
         if (!Effects.TryGetValue(camera, out var effect))
         {
             Effects[camera] = effect = new SplatEffect();
-            RenderingServer.CameraSetCompositor(camera, effect.Compositor.GetRid());
+            CameraEffects.Set(camera, CameraEffect.Splats, effect);
         }
         effect.CullMask = mask;
         effect.Enabled = true;
@@ -55,7 +56,7 @@ public static class SplatCameras
             if (_default is null)
             {
                 _default = new SplatEffect { CullMask = TransformNode.DefaultMask };
-                RenderingServer.ScenarioSetCompositor(Main.Scenario, _default.Compositor.GetRid());
+                CameraEffects.SetForAll(CameraEffect.Splats, _default);
             }
             foreach (var (camera, mask) in Masks) Apply(camera, mask);
         }
@@ -66,24 +67,12 @@ public static class SplatCameras
 
 public partial class SplatEffect : CompositorEffect
 {
-    public readonly Compositor Compositor;
     public uint CullMask;
 
     public SplatEffect()
     {
         EffectCallbackType = EffectCallbackTypeEnum.PreTransparent;
         AccessResolvedDepth = true; //the splats are drawn without multisampling
-        Compositor = new Compositor { CompositorEffects = [this] };
-    }
-
-    /// <summary>
-    /// The effect and its compositor refer to each other
-    /// </summary>
-    public void Free()
-    {
-        Compositor.CompositorEffects = [];
-        Compositor.Dispose();
-        Dispose();
     }
 
     public override void _RenderCallback(int effectCallbackType, RenderData renderData) => SplatDrawing.Draw(renderData, CullMask);

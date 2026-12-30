@@ -18,6 +18,7 @@ public static class SafeCalls
     private static readonly Array<Transform3D> NoOffsets = [];
     private static readonly Array<byte[]> NoData = [];
     private static readonly Array<RDPipelineSpecializationConstant> NoConstants = [];
+    private static readonly Array<RDFramebufferPass> NoPasses = [];
 
     public static void AddSurface(Rid mesh, RenderingServer.PrimitiveType primitive, Array arrays, RenderingServer.ArrayFormat format = RenderingServer.ArrayFormat.FlagFormatVersion1)
     {
@@ -45,6 +46,26 @@ public static class SafeCalls
 
     public static Rid CreateUniformSet(this RenderingDevice device, Array<RDUniform> uniforms, Rid shader, uint set) =>
         Call(uniforms, i => device.UniformSetCreate(i, shader, set));
+    /// <summary>
+    /// From godot's cache, for sets that are needed every frame. Also disposes the uniforms, so they don't pile up
+    /// </summary>
+    public static Rid GetUniformSet(Rid shader, uint set, params ReadOnlySpan<RDUniform> uniforms)
+    {
+        var array = new Array<RDUniform>();
+        foreach (var uniform in uniforms) array.Add(uniform);
+        var result = UniformSetCacheRD.GetCache(shader, set, array);
+        ((Array)array).Dispose();
+        foreach (var uniform in uniforms) uniform.Dispose();
+        return result;
+    }
+    public static Rid GetFramebuffer(params ReadOnlySpan<Rid> textures)
+    {
+        var array = new Array<Rid>();
+        foreach (var texture in textures) array.Add(texture);
+        var result = FramebufferCacheRD.GetCacheMultipass(array, NoPasses, 1);
+        ((Array)array).Dispose();
+        return result;
+    }
     public static Rid CreateTexture(this RenderingDevice device, RDTextureFormat format, Array<byte[]> data = null)
     {
         var view = new RDTextureView();

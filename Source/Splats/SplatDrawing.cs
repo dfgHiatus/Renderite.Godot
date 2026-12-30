@@ -46,6 +46,7 @@ public static class SplatDrawing
     /// Compiling the shaders takes seconds the first time. Nothing waits for it, the splats just appear later
     /// </summary>
     public static void StartLoading() => _ = Loading.Value;
+    private static readonly Lazy<Task> LoadingCleanUp = new(() => Task.Run(() => CompositeShader.Value));
     private static bool IsLoaded => Loading.IsValueCreated && Loading.Value.IsCompletedSuccessfully;
 
     /// <summary>
@@ -118,8 +119,7 @@ public static class SplatDrawing
     {
         if (!IsSupported) return;
         Current.Clear();
-        if (!IsLoaded) return;
-        foreach (var space in spaces)
+        foreach (var space in IsLoaded ? spaces : [])
         {
             if (!space.IsActive) continue;
             foreach (var splats in space.GaussianSplats)
@@ -132,13 +132,18 @@ public static class SplatDrawing
 
         if (Current.Count == 0)
         {
-            //large clouds need a lot of memory and marks change shaders, that shouldn't happen every time one is hidden for a moment
-            if (!SplatCameras.Enabled || ++_framesWithout < 600) return;
             //the effects also clean up the marks, so they're needed until there are none
-            if (!SplatMarks.Set(false)) return;
-            SplatCameras.SetEnabled(false);
+            if (SplatMarks.NeededForEffects && LoadingCleanUp.Value.IsCompletedSuccessfully)
+            {
+                CreatePlaceholder();
+                SplatCameras.SetEnabled(true);
+                SplatMarks.Set(true);
+            }
+            if (!SplatCameras.Enabled || ++_framesWithout < 600) return;
+            //large clouds need a lot of memory and marks change shaders, that shouldn't happen every time one is hidden for a moment
             _buffers?.Free();
             _buffers = null;
+            if (!SplatMarks.NeededForEffects && SplatMarks.Set(false)) SplatCameras.SetEnabled(false);
             return;
         }
         _framesWithout = 0;
@@ -159,14 +164,16 @@ public static class SplatDrawing
                 return;
             }
         }
-        if (!_sampler.IsValid)
-        {
-            _sampler = SafeCalls.Call(new RDSamplerState(), i => SplatShaders.Device.SamplerCreate(i));
-            _placeholder = SplatShaders.Device.CreateTexture(new RDTextureFormat { Format = Device.DataFormat.R8G8B8A8Unorm, Width = 1, Height = 1, UsageBits = Device.TextureUsageBits.SamplingBit },
-                [new byte[4]]);
-        }
+        CreatePlaceholder();
         SplatCameras.SetEnabled(true);
         SplatMarks.Set(true);
+    }
+    private static void CreatePlaceholder()
+    {
+        if (_sampler.IsValid) return;
+        _sampler = SafeCalls.Call(new RDSamplerState(), i => SplatShaders.Device.SamplerCreate(i));
+        _placeholder = SplatShaders.Device.CreateTexture(new RDTextureFormat { Format = Device.DataFormat.R8G8B8A8Unorm, Width = 1, Height = 1, UsageBits = Device.TextureUsageBits.SamplingBit },
+            [new byte[4]]);
     }
 
     /// <summary>
@@ -213,7 +220,7 @@ public static class SplatDrawing
             if (drawn.Length > 0)
             {
                 texture = target.GetTextureSlice(Context, TextureName, view, 0, 1, 1);
-                var framebuffer = FramebufferCacheRD.GetCacheMultipass([texture, target.GetDepthLayer(view)], [], 1);
+                var framebuffer = SafeCalls.GetFramebuffer(texture, target.GetDepthLayer(view));
                 var projection = scene.GetViewProjection(view); //already converted for vulkan and godot's depth
                 var first = true;
                 foreach (var splats in drawn)
@@ -223,10 +230,10 @@ public static class SplatDrawing
                 }
             }
 
-            var result = FramebufferCacheRD.GetCacheMultipass([target.GetColorLayer(view, multisampled), target.GetDepthLayer(view, multisampled)], [], 1);
+            var result = SafeCalls.GetFramebuffer(target.GetColorLayer(view, multisampled), target.GetDepthLayer(view, multisampled));
             var list = device.DrawListBegin(result, Device.DrawFlags.DefaultAll);
             device.DrawListBindRenderPipeline(list, GetPipeline(CompositePipelines, result, CompositeShader.Value, false));
-            device.DrawListBindUniformSet(list, UniformSetCacheRD.GetCache(CompositeShader.Value, 0, [SplatShaders.Uniform(0, _sampler, texture)]), 0);
+            device.DrawListBindUniformSet(list, SafeCalls.GetUniformSet(CompositeShader.Value, 0, SplatShaders.Uniform(0, _sampler, texture)), 0);
             device.DrawListDraw(list, false, 1, 3);
             device.DrawListEnd();
         }

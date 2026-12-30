@@ -1,0 +1,109 @@
+// Unity's side of tools/occlusion.py, which copies it to a temporary project (it ends in .txt so that the renderer isn't built with it).
+// Sets the ambient occlusion up like Resonite's unity renderer
+using System;
+using System.IO;
+using System.Reflection;
+using AmplifyOcclusion;
+using UnityEditor;
+using UnityEngine;
+
+public static class OcclusionCompare
+{
+    [Serializable] public class MeshData { public float[] positions; public int[] indices; }
+    [Serializable] public class Item { public int mesh; public string kind; public float[] color; }
+    [Serializable]
+    public class Case
+    {
+        public string name;
+        public int width, height;
+        public float[] position, target;
+        public float fov, size, near, far, intensity;
+        public bool main;
+        public Item[] objects;
+    }
+    [Serializable] public class Cases { public MeshData[] meshes; public Case[] cases; }
+
+    static Vector3 V3(float[] a, int i = 0) { return new Vector3(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]); }
+
+    public static void Run()
+    {
+        try
+        {
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            var folder = Environment.GetEnvironmentVariable("OCCLUSION_FOLDER");
+            var cases = JsonUtility.FromJson<Cases>(File.ReadAllText(Path.Combine(folder, "cases.json")));
+            foreach (var c in cases.cases) Render(c, cases.meshes, Path.Combine(folder, "unity"));
+            EditorApplication.Exit(0);
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            EditorApplication.Exit(1);
+        }
+    }
+
+    static void Render(Case c, MeshData[] meshes, string folder)
+    {
+        var root = new GameObject("case");
+        foreach (var item in c.objects)
+        {
+            var source = meshes[item.mesh];
+            var vertices = new Vector3[source.positions.Length / 3];
+            for (var i = 0; i < vertices.Length; i++) vertices[i] = V3(source.positions, i);
+            var mesh = new Mesh { vertices = vertices, triangles = source.indices };
+            mesh.RecalculateNormals();
+            var thing = new GameObject(item.kind);
+            thing.transform.SetParent(root.transform);
+            thing.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var material = new Material(Shader.Find("Occlusion/" + item.kind));
+            material.SetVector("_Value", new Vector4(item.color[0], item.color[1], item.color[2], item.color[3]));
+            thing.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+        var camera = new GameObject("camera").AddComponent<Camera>();
+        camera.transform.SetParent(root.transform);
+        camera.transform.position = V3(c.position);
+        camera.transform.LookAt(V3(c.target));
+        camera.fieldOfView = c.fov;
+        camera.orthographic = c.size > 0;
+        camera.orthographicSize = c.size;
+        camera.nearClipPlane = c.near;
+        camera.farClipPlane = c.far;
+        camera.renderingPath = RenderingPath.DeferredShading;
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color(0.25f, 0.5f, 0.75f, 1);
+        camera.allowHDR = true;
+        var target = new RenderTexture(c.width, c.height, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+        camera.targetTexture = target;
+        if (c.intensity > 0)
+        {
+            // the same values as in the renderer
+            camera.gameObject.SetActive(false);
+            var ao = camera.gameObject.AddComponent<AmplifyOcclusionEffect>();
+            // the editor would do this through the scripts' meta files
+            foreach (var name in new[] { "Occlusion", "Blur", "Apply" })
+                typeof(AmplifyOcclusionEffect).GetField("m_" + name.ToLower() + "Shader", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(ao, AssetDatabase.LoadAssetAtPath<Shader>("Assets/Amplify/" + name + ".shader"));
+            ao.PerPixelNormals = AmplifyOcclusionEffect.PerPixelNormalSource.None;
+            ao.Radius = 4f;
+            ao.PowerExponent = 0.6f;
+            ao.FilterEnabled = false;
+            ao.FadeEnabled = true;
+            ao.FadeStart = 16f;
+            ao.FadeLength = 128f;
+            ao.SampleCount = SampleCountLevel.Low;
+            ao.BlurPasses = c.main ? 2 : 4;
+            ao.BlurRadius = 4;
+            ao.BlurSharpness = 3f;
+            ao.Intensity = c.intensity;
+            camera.gameObject.SetActive(true);
+        }
+        camera.depthTextureMode |= DepthTextureMode.Depth;
+        for (var i = 0; i < 3; i++) camera.Render();
+        RenderTexture.active = target;
+        var image = new Texture2D(c.width, c.height, TextureFormat.RGBAFloat, false, true);
+        image.ReadPixels(new Rect(0, 0, c.width, c.height), 0, 0);
+        image.Apply();
+        RenderTexture.active = null;
+        File.WriteAllBytes(Path.Combine(folder, c.name + ".raw"), image.GetRawTextureData());
+        UnityEngine.Object.DestroyImmediate(root);
+    }
+}

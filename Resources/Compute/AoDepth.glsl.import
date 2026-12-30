@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://36dpac2cwxnp"
+path="res://.godot/imported/AoDepth.glsl-cbfbf410f475a965f94548f04f9edda2.res"
+
+[deps]
+
+source_file="res://Resources/Compute/AoDepth.glsl"
+dest_files=["res://.godot/imported/AoDepth.glsl-cbfbf410f475a965f94548f04f9edda2.res"]
+
+[params]
+

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Renderite.Godot.Source.Cameras;
 using Renderite.Godot.Source.Splats;
 using Renderite.Shared;
 
@@ -75,6 +76,8 @@ public static class ViewContexts
         Cameras.Remove(camera);
         CullMasks.Remove(camera);
         SplatCameras.Remove(camera);
+        AmbientOcclusion.Remove(camera);
+        CameraEffects.Remove(camera);
         if (Active.Remove(camera)) _changed = true;
     }
     private static void UpdateCullMask(Rid camera, View view)
