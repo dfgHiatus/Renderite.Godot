@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cyi7g4ab1clxn"
+path="res://.godot/imported/ReflectionsBlur.glsl-86fd3d66196e342e99dc6b3c448a3b31.res"
+
+[deps]
+
+source_file="res://Resources/Compute/ReflectionsBlur.glsl"
+dest_files=["res://.godot/imported/ReflectionsBlur.glsl-86fd3d66196e342e99dc6b3c448a3b31.res"]
+
+[params]
+

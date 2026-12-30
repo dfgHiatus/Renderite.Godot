@@ -33,6 +33,7 @@ public static class GlobalLighting
     public static void Initialize()
     {
         foreach (var name in Ambient) RenderingServer.GlobalShaderParameterAdd(name, RenderingServer.GlobalShaderParameterType.Mat4, new Projection(Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero));
+        RenderingServer.GlobalShaderParameterAdd(Cameras.ScreenReflections.ParameterName, RenderingServer.GlobalShaderParameterType.Bool, false);
     }
 
     /// <summary>
