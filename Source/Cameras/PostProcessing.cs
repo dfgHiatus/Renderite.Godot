@@ -8,9 +8,8 @@ using Environment = Godot.Environment;
 namespace Renderite.Godot.Source.Cameras;
 
 /// <summary>
-/// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport, and AmbientOcclusion and MotionBlur
+/// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport, and AmbientOcclusion, ScreenReflections and MotionBlur
 /// </summary>
-//TODO: screen space reflections
 public static class PostProcessing
 {
     /// <summary>
@@ -98,6 +97,7 @@ public static class PostProcessing
     public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig
     {
         bloomIntensity = config.bloomIntensity, ambientOcclusionIntensity = config.ambientOcclusionIntensity, motionBlurIntensity = config.motionBlurIntensity, antialiasing = config.antialiasing,
+        screenSpaceReflections = config.screenSpaceReflections,
     };
 
     /// <summary>
@@ -113,8 +113,13 @@ public static class PostProcessing
             _config = config;
         }
         if (_config is null) return;
+        var output = HeadOutputManager.Instance;
         //unlike bloom also in VR and behind the dash, like in unity. it's before everything transparent, so it doesn't change the dash
-        AmbientOcclusion.Set(HeadOutputManager.Instance.ActiveCamera.GetCameraRid(), AmbientOcclusion.TestIntensity ?? _config.ambientOcclusionIntensity, true);
+        AmbientOcclusion.Set(output.ActiveCamera.GetCameraRid(), AmbientOcclusion.TestIntensity ?? _config.ambientOcclusionIntensity, true);
+        //unity's renderer turns the reflections off for SMAA in VR. not for the dash, they don't change it
+        var hasReflections = ScreenReflections.TestEnabled ?? _config.screenSpaceReflections;
+        ScreenReflections.Set(output.Camera.GetCameraRid(), !vrActive && hasReflections);
+        if (vrActive) ScreenReflections.Set(output.ActiveCamera.GetCameraRid(), hasReflections && _config.antialiasing is not AntiAliasingMethod.SMAA);
         //unity draws the dash with another camera without effects. here they would make its text blurry
         var isOff = vrActive || spaces.Any(i => i.IsActive && i.Meshes.Any(IsOverlay));
         MotionBlur.SetMain(camera, isOff ? 0f : _config.motionBlurIntensity, spaces.FirstOrDefault(i => i.IsActive && !i.IsOverlay)?.Id ?? 0);

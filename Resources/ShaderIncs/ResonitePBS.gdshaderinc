@@ -156,19 +156,30 @@ void PBSResolveReflection(inout PBSLighting l, float ndv, float occlusion, vec3 
 //   occlusion applies to them too. see GodotReflection.gdshaderinc for godot
 // - unity's diffuse and specular colors are independent. metallic and SPECULAR are picked to get the right amount of
 //   reflection, and ALBEDO so that the sum of diffuse light and reflections has the right color
-void PBSResolveAmbient(inout PBSLighting l, float ndv, float occlusion)
+vec3 PBSReflection(PBSLighting l, float ndv, float occlusion)
 {
     float smoothness = 1.0 - l.roughness;
     float grazing = clamp(smoothness + l.reflectivity, 0.0, 1.0);
     float a = l.roughness * l.roughness;
     #ifdef PBS_TOON_REFLECTION
     // ToonBRDF_Indirect
-    vec3 reflection = mix(l.specularColor, vec3(grazing), pow(1.0 - clamp(ndv, 0.0, 1.0), 4.0)) * occlusion;
+    return mix(l.specularColor, vec3(grazing), pow(1.0 - clamp(ndv, 0.0, 1.0), 4.0)) * occlusion;
     #else
-    vec3 reflection = mix(l.specularColor, vec3(grazing), pow(1.0 - clamp(ndv, 0.0, 1.0), 5.0)) / (a * a + 1.0) * occlusion;
+    return mix(l.specularColor, vec3(grazing), pow(1.0 - clamp(ndv, 0.0, 1.0), 5.0)) / (a * a + 1.0) * occlusion;
     #endif
-    PBSResolveReflection(l, ndv, occlusion, reflection);
 }
+void PBSResolveAmbient(inout PBSLighting l, float ndv, float occlusion)
+{
+    PBSResolveReflection(l, ndv, occlusion, PBSReflection(l, ndv, occlusion));
+}
+
+// for screen space reflections (ScreenReflections.cs), only for materials that unity draws deferred
+#if defined(PBS_LIT) && !defined(PBS_TRANSPARENT) && !defined(PROBES_PER_OBJECT)
+#include "res://Resources/ShaderIncs/ResoniteSurfaceData.gdshaderinc"
+#else
+#define PBSReadSurface(l, ndv, occlusion)
+#define PBSApplySurfaceData(l, occlusion)
+#endif
 
 // PBS_LIT: the shader is lit like unity's Standard, and sets its surface with PBSApplyLighting
 #ifdef PBS_LIT
@@ -190,14 +201,20 @@ void light()
     // approximates the diffuse color in the specular setup
     float grazing = 0.5 + 2.0 * lh * lh * ROUGHNESS - 1.0;
     float disney = (1.0 + grazing * pow(1.0 - nl, 5.0)) * (1.0 + grazing * pow(1.0 - min(nv, 1.0), 5.0));
-    SPECULAR_LIGHT += incoming / PI * disney * pbsDiffuseColor;
+    vec3 reflected = incoming / PI * disney * pbsDiffuseColor;
 
     float a = max(ROUGHNESS * ROUGHNESS, 0.002);
     float d = (nh * a * a - nh) * nh + 1.0;
-    float distribution = a * a / (PI * d * d);
+    float distribution = a * a / (PI * (d * d + 1e-7)); // unity adds this too, it limits the brightness of very sharp highlights
     float visibility = 0.5 / max(nl * (nv * (1.0 - a) + a) + nv * (nl * (1.0 - a) + a), 1e-5);
     vec3 fresnel = pbsSpecularColor + (1.0 - pbsSpecularColor) * pow(1.0 - lh, 5.0);
-    SPECULAR_LIGHT += incoming * distribution * visibility * fresnel * SPECULAR_AMOUNT;
+    reflected += incoming * distribution * visibility * fresnel * SPECULAR_AMOUNT;
+
+    #ifdef SURFACE_DATA
+    if (renderite_surface_data) DIFFUSE_LIGHT += reflected / (1.0 - METALLIC);
+    else
+    #endif
+    SPECULAR_LIGHT += reflected;
 }
 
 #endif
@@ -232,11 +249,13 @@ void light()
     l.metallic = min(l.metallic, 0.99); \
     pbsNormal = normalize(PBSFinalNormal); \
     PBSSplitNormal \
+    PBSReadSurface(l, dot(NORMAL, VIEW), PBSFinalOcclusion) \
     PBSResolveAmbient(l, dot(NORMAL, VIEW), PBSFinalOcclusion); \
     pbsSpecularColor = l.specularColor; pbsDiffuseColor = l.diffuseColor; pbsReflectivity = l.reflectivity; \
     pbsAmbientDiffuse = l.ambientDiffuse; \
     ALBEDO = l.albedo; METALLIC = l.metallic; ROUGHNESS = l.roughness; SPECULAR = l.specular; \
-    ApplyProbes(pbsNormal, pbsNormal)
+    ApplyProbes(pbsNormal, pbsNormal) \
+    PBSApplySurfaceData(l, PBSFinalOcclusion)
 
 // godot flips the normals of back faces, unity only does if the shader asks for it. use this for unity shaders that don't
 #define PBSKeepBackFaceNormal if (!FRONT_FACING) { NORMAL = -NORMAL; }

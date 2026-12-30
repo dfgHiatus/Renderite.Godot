@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://nicf0ro6s8uy"
+path="res://.godot/imported/ReflectionsHistory.glsl-8bb7cb56001d527ecddb98def3343dcc.res"
+
+[deps]
+
+source_file="res://Resources/Compute/ReflectionsHistory.glsl"
+dest_files=["res://.godot/imported/ReflectionsHistory.glsl-8bb7cb56001d527ecddb98def3343dcc.res"]
+
+[params]
+

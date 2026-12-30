@@ -164,6 +164,7 @@ public partial class RendererManager : Node
         ProbeRenderer.Free();
         CameraTasks.Free();
         MotionBlur.Free();
+        ScreenReflections.Free();
         CameraEffects.Free();
         SkyboxManager.Reset();
         AssetManager.FreeAll();

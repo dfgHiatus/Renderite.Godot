@@ -51,6 +51,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         _texture?.SetFlipU(false);
         _texture?.Attach(_camera, IsDrawing, GetTarget());
         UpdateCullMask();
+        UpdateReflections();
     }
 
     private CameraTarget GetTarget()
@@ -70,6 +71,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         AmbientOcclusion.Set(_camera, Occlusion);
     }
     private float Occlusion => _state.postprocessing && IsDrawing ? AmbientOcclusion.CameraIntensity : 0f;
+    private void UpdateReflections() => ScreenReflections.Set(_camera, IsDrawing && _state is { postprocessing: true, screenSpaceReflections: true, forwardOnly: false, projection: not CameraProjection.Orthographic });
 
     private uint _lodMask;
     uint ILodCamera.LodMask
@@ -231,6 +233,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         if (!InstanceValid) return;
         _texture?.SetEnabled(_camera, IsDrawing);
         UpdateCullMask();
+        UpdateReflections();
     }
 
     public override void Cleanup()
@@ -242,6 +245,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         UpdateBackdrops();
         base.Cleanup();
         MotionBlur.Remove(_camera);
+        ScreenReflections.Set(_camera, false);
         ViewContexts.Remove(_camera);
         RenderingServer.FreeRid(_camera);
         _environment = null;

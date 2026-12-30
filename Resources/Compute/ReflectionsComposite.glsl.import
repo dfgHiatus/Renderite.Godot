@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://d0smehy32wre3"
+path="res://.godot/imported/ReflectionsComposite.glsl-af08bfd79bca373ea03e356c816e2b13.res"
+
+[deps]
+
+source_file="res://Resources/Compute/ReflectionsComposite.glsl"
+dest_files=["res://.godot/imported/ReflectionsComposite.glsl-af08bfd79bca373ea03e356c816e2b13.res"]
+
+[params]
+

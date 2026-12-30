@@ -112,6 +112,10 @@ public partial class QaMode : Node
                 AmbientOcclusion.TestIntensity = command[1].ToFloat();
                 await WaitForHost();
                 return "";
+            case "reflections": //reflections true replaces the user's setting, without changing it
+                ScreenReflections.TestEnabled = bool.Parse(command[1]);
+                await WaitForHost();
+                return "";
             case "key":
                 await PressKeys(command[1].Split('+').Select(i => Enum.Parse<Key>(i, true)).ToArray());
                 return "";

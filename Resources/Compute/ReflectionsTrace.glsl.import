@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c0jn0tuagyt55"
+path="res://.godot/imported/ReflectionsTrace.glsl-2d18d63c0c338349b1faf1eddba4cd57.res"
+
+[deps]
+
+source_file="res://Resources/Compute/ReflectionsTrace.glsl"
+dest_files=["res://.godot/imported/ReflectionsTrace.glsl-2d18d63c0c338349b1faf1eddba4cd57.res"]
+
+[params]
+
