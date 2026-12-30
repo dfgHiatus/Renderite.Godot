@@ -112,8 +112,6 @@ public partial class QaMode : Node
                 AmbientOcclusion.TestIntensity = command[1].ToFloat();
                 await WaitForHost();
                 return "";
-            case "gpu":
-                return await MeasureGraphicsCard();
             case "key":
                 await PressKeys(command[1].Split('+').Select(i => Enum.Parse<Key>(i, true)).ToArray());
                 return "";
@@ -128,6 +126,37 @@ public partial class QaMode : Node
             case "look":
                 Input.ParseInputEvent(new InputEventMouseMotion { Device = Device, Relative = new Vector2(command[1].ToFloat(), command[2].ToFloat()) });
                 return "";
+            case "pan": //pan 12 0 20 name motion, looks around by that much in every frame, and saves the last ones, and what the motion blur does
+                var step = new Vector2(command[1].ToFloat(), command[2].ToFloat());
+                var panning = true;
+                _ = Pan();
+                for (var i = 0; i < command[3].ToInt(); i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                try
+                {
+                    if (command.ElementAtOrDefault(5) == "motion") await QaMotionBlur.Capture(this, _folder, command[4]);
+                    await Capture(command[4], 3);
+                }
+                finally
+                {
+                    panning = false;
+                }
+                return "";
+                async Task Pan()
+                {
+                    while (panning)
+                    {
+                        Input.ParseInputEvent(new InputEventMouseMotion { Device = Device, Relative = step });
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    }
+                }
+            case "effects": //effects 0.5 1, the intensity of motion blur (camera: without moving objects) and of bloom, until the host sends new ones
+                Cameras.PostProcessing.Handle(new PostProcessingConfig { motionBlurIntensity = command[1].ToFloat(), bloomIntensity = command[2].ToFloat(), antialiasing = AntiAliasingMethod.SMAA });
+                Cameras.MotionBlur.HasObjects = command.ElementAtOrDefault(3) != "camera";
+                return "";
+            case "motion": //motion name, see QaMotionBlur
+                return await QaMotionBlur.Capture(this, _folder, command[1]);
+            case "gpu":
+                return await MeasureGpu();
             case "input": //input left_hand ax_button true, needs --stereo
                 Vr.FakeHeadset.Instance.SetInput(command[1], command[2], command[3]);
                 await WaitForHost();
@@ -168,20 +197,23 @@ public partial class QaMode : Node
     }
 
     /// <summary>
-    /// Median time in ms the graphics card needs for the main view
+    /// Average time in ms the graphics card and the processor needed to draw the window, over 2 seconds
     /// </summary>
-    private async Task<string> MeasureGraphicsCard()
+    private async Task<string> MeasureGpu()
     {
         var viewport = GetViewport().GetViewportRid();
         RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
-        var times = new List<double>();
-        for (var i = 0; i < 130; i++)
+        await ToSignal(GetTree().CreateTimer(0.5), SceneTreeTimer.SignalName.Timeout);
+        double gpu = 0, cpu = 0;
+        var count = 0;
+        for (var end = Time.GetTicksUsec() + 2_000_000; Time.GetTicksUsec() < end; count++)
         {
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-            if (i >= 10) times.Add(RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport)); //the results are a few frames old
+            gpu += RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport);
+            cpu += RenderingServer.ViewportGetMeasuredRenderTimeCpu(viewport);
         }
         RenderingServer.ViewportSetMeasureRenderTime(viewport, false);
-        return System.FormattableString.Invariant($"{times.Order().ElementAt(times.Count / 2):0.000}");
+        return System.FormattableString.Invariant($"{gpu / count:0.000} {cpu / count:0.000} {count}");
     }
 
     private async Task PressKeys(Key[] keys)

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Renderite.Godot.Source.Cameras;
 using Renderite.Shared;
 
 namespace Renderite.Godot.Source.Scene;
@@ -116,6 +117,7 @@ public class MeshInstance : AssetSceneInstance
         {
             Register();
             MaterialsCastShadows = Materials.Any(i => i?.Shader is { CastsShadows: true });
+            _materialsHaveMotion = Materials.Any(i => i is not null && i.RenderQueue <= 2500);
             if (SortingOrder != 0)
                 foreach (var mat in Materials)
                     if (mat is not null) mat.IgnorePriority = true;
@@ -384,6 +386,7 @@ public class MeshInstance : AssetSceneInstance
             SetSortingOrder(Original.SortingOrder, Original._overlay);
         }
         ShadowCasting = Original.ShadowCasting;
+        HasObjectMotion = Original.HasObjectMotion;
         Probes = Original.Probes;
         BackdropMask = Original.BackdropMask;
         SetLodVisibility(Original.LodVisibility);
@@ -419,11 +422,21 @@ public class MeshInstance : AssetSceneInstance
         if (!IsCopy) base.BaseOnGlobalTransformChanged(obj); //UpdateCopy does it
     }
 
+    /// <summary>
+    /// Whether it's blurred when it moves by itself, not only when the camera does
+    /// </summary>
+    public bool HasObjectMotion = true;
+    //unity draws the movement of objects only up to this queue, unlit materials are usually above it. measured in 2022.3
+    private bool _materialsHaveMotion = true;
+
     protected override void UpdateTransform()
     {
         base.UpdateTransform();
         ReflectionProbes.Invalidate(this);
         foreach (var layer in _layers) RenderingServer.InstanceSetTransform(layer, GlobalTransform);
+        if (HasObjectMotion && _materialsHaveMotion || !MotionBlur.NeedsObjects) return;
+        RenderingServer.InstanceTeleport(InstanceRid);
+        foreach (var layer in _layers) RenderingServer.InstanceTeleport(layer);
     }
     protected override void UpdateLayerMask()
     {

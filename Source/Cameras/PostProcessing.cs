@@ -8,9 +8,9 @@ using Environment = Godot.Environment;
 namespace Renderite.Godot.Source.Cameras;
 
 /// <summary>
-/// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport
+/// The effects unity adds to cameras with post processing: bloom here, antialiasing on the viewport, and AmbientOcclusion and MotionBlur
 /// </summary>
-//TODO: screen space reflections, motion blur
+//TODO: screen space reflections
 public static class PostProcessing
 {
     /// <summary>
@@ -95,7 +95,10 @@ public static class PostProcessing
     /// <summary>
     /// Can be called on any thread
     /// </summary>
-    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig { bloomIntensity = config.bloomIntensity, ambientOcclusionIntensity = config.ambientOcclusionIntensity, antialiasing = config.antialiasing };
+    public static void Handle(PostProcessingConfig config) => _new = new PostProcessingConfig
+    {
+        bloomIntensity = config.bloomIntensity, ambientOcclusionIntensity = config.ambientOcclusionIntensity, motionBlurIntensity = config.motionBlurIntensity, antialiasing = config.antialiasing,
+    };
 
     /// <summary>
     /// Call this once per frame, on the main thread
@@ -114,6 +117,7 @@ public static class PostProcessing
         AmbientOcclusion.Set(HeadOutputManager.Instance.ActiveCamera.GetCameraRid(), AmbientOcclusion.TestIntensity ?? _config.ambientOcclusionIntensity, true);
         //unity draws the dash with another camera without effects. here they would make its text blurry
         var isOff = vrActive || spaces.Any(i => i.IsActive && i.Meshes.Any(IsOverlay));
+        MotionBlur.SetMain(camera, isOff ? 0f : _config.motionBlurIntensity, spaces.FirstOrDefault(i => i.IsActive && !i.IsOverlay)?.Id ?? 0);
         var size = (Vector2I)camera.GetViewport().GetVisibleRect().Size;
         var state = (size, isOff ? 0f : _config.bloomIntensity, isOff ? AntiAliasingMethod.Off : _config.antialiasing);
         if (_applied == state) return;
