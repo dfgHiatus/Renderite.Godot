@@ -1,0 +1,80 @@
+using System; using System.Collections; using System.Collections.Generic; using System.IO; using UnityEditor; using UnityEngine; using UnityEngine.Rendering; using UnityEngine.Rendering.PostProcessing;
+// The unity side of tools/reflections.py: reference pictures of the post processing stack's reflections, with Resonite's settings (preset Medium and the other defaults)
+public class ReflectionCompare : MonoBehaviour
+{
+    // in play mode and with an enabled camera, otherwise unity's motion vectors are wrong
+    public static void Run()
+    {
+        PlayerSettings.colorSpace = ColorSpace.Linear; PlayerSettings.runInBackground = true; ShaderUtil.allowAsyncCompilation = false;
+        EditorApplication.EnterPlaymode();
+    }
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Begin() { if (Environment.GetEnvironmentVariable("REF_OUT") != null) new GameObject("ref").AddComponent<ReflectionCompare>(); }
+    IEnumerator Start() { var r = Render(); while (true) { bool more; try { more = r.MoveNext(); } catch (Exception e) { Console.WriteLine("REF " + e); EditorApplication.Exit(1); yield break; } if (!more) break; yield return r.Current; } EditorApplication.Exit(0); }
+    static Material Mat(Color c, float metallic, float smooth, Color? emission = null)
+    {
+        var m = new Material(Shader.Find("Standard"));
+        m.color = c.gamma; m.SetFloat("_Metallic", metallic); m.SetFloat("_Glossiness", smooth);
+        if (emission is Color e) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", e); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None; }
+        return m;
+    }
+    static GameObject Add(PrimitiveType t, Vector3 p, Vector3 s, Material m)
+    {
+        var o = GameObject.CreatePrimitive(t); o.transform.position = p; o.transform.localScale = s;
+        var r = o.GetComponent<MeshRenderer>(); r.sharedMaterial = m; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; return o;
+    }
+    static IEnumerator Render()
+    {
+        var folder = Environment.GetEnvironmentVariable("REF_OUT");
+        foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>()) c.enabled = false; foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>()) l.enabled = false;
+        var cube = new Cubemap(16, TextureFormat.RGBAHalf, true);
+        for (int f = 0; f < 6; f++) for (int l = 0; l < cube.mipmapCount; l++) { var n = Mathf.Max(1, 16 >> l); var c = new Color[n * n]; for (int i = 0; i < c.Length; i++) c[i] = new Color(.1f, .2f, .4f, 1); cube.SetPixels(c, (CubemapFace)f, l); }
+        cube.Apply(false);
+        RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Flat; RenderSettings.ambientLight = new Color(.05f, .05f, .05f).gamma;
+        RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflectionTexture = cube; RenderSettings.reflectionIntensity = 1;
+        // five floor strips from smooth to rough, the last two are metal
+        var smooth = new[] { 1f, .8f, .6f, .4f, .2f, .9f, .6f };
+        for (int i = 0; i < 7; i++) Add(PrimitiveType.Cube, new Vector3(-6 + 2 * i, -.05f, 5), new Vector3(2, .1f, 14), Mat(i < 5 ? new Color(.3f, .3f, .3f) : new Color(.9f, .6f, .2f), i < 5 ? 0 : 1, smooth[i]));
+        for (int i = 0; i < 7; i++)
+        {
+            var e = new[] { new Color(1, .1f, .1f), new Color(.1f, 1, .1f), new Color(.1f, .2f, 1) }[i % 3];
+            Add(PrimitiveType.Cube, new Vector3(-6 + 2 * i, 1, 7), new Vector3(1, 2, 1), Mat(new Color(.5f, .5f, .5f), 0, .3f, e));
+        }
+        Add(PrimitiveType.Cube, new Vector3(0, 2, 12.5f), new Vector3(14, 4, .2f), Mat(new Color(.8f, .8f, .8f), 0, 0));
+        Add(PrimitiveType.Sphere, new Vector3(1, 1, 4), Vector3.one * 1.6f, Mat(new Color(.9f, .9f, .9f), 1, .9f));
+        var go = new GameObject("light"); var light = go.AddComponent<Light>(); light.type = LightType.Directional; light.transform.rotation = Quaternion.Euler(50, 30, 0); light.color = Color.white; light.intensity = Mathf.LinearToGammaSpace(.5f); light.shadows = LightShadows.None; light.renderMode = LightRenderMode.ForcePixel;
+        var cam = new GameObject("camera").AddComponent<Camera>(); cam.renderingPath = RenderingPath.DeferredShading; cam.allowHDR = true; cam.allowMSAA = false; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black; cam.nearClipPlane = .05f; cam.farClipPlane = 2048; cam.fieldOfView = 60;
+        var layer = cam.gameObject.AddComponent<PostProcessLayer>();
+        layer.Init(AssetDatabase.LoadAssetAtPath<PostProcessResources>("Packages/com.unity.postprocessing/PostProcessing/PostProcessResources.asset"));
+        layer.volumeLayer = ~0; layer.antialiasingMode = PostProcessLayer.Antialiasing.None;
+        var profile = ScriptableObject.CreateInstance<PostProcessProfile>(); var ssr = profile.AddSettings<ScreenSpaceReflections>(); ssr.enabled.Override(true);
+        var volume = new GameObject("volume").AddComponent<PostProcessVolume>(); volume.isGlobal = true; volume.sharedProfile = profile;
+        PostProcessManager.instance.GetType();
+        var views = new (string name, Vector3 p, Vector3 r)[] { ("front", new Vector3(0, 1.6f, -3), new Vector3(8, 0, 0)), ("low", new Vector3(-1, .5f, -2), new Vector3(2, 10, 0)), ("high", new Vector3(2, 4, -2), new Vector3(35, -10, 0)) };
+        foreach (var size in new[] { new Vector2Int(1600, 900), new Vector2Int(512, 512) })
+        foreach (var v in views)
+        {
+            var rt = new RenderTexture(size.x, size.y, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear); cam.targetTexture = rt; cam.transform.position = v.p; cam.transform.rotation = Quaternion.Euler(v.r);
+            foreach (var on in new[] { false, true })
+            {
+                ssr.enabled.value = on;
+                for (int i = 0; i < 40; i++)
+                {
+                    yield return null;
+                    if (i == 0 || i == 39) Save(rt, Path.Combine(folder, "unity_" + v.name + "_" + size.x + (on ? "_on" : "_off") + (i == 0 ? "_first" : "") + ".bin"));
+                }
+                if (on && v.name == "front" && size.x == 1600)
+                {
+                    for (int i = 0; i < 40; i++) { yield return null; }
+                    for (int i = 0; i < 8; i++) { cam.transform.rotation = Quaternion.Euler(v.r + new Vector3(0, i * 1.5f, 0)); yield return null; }
+                    Save(rt, Path.Combine(folder, "unity_turning_1600_on.bin"));
+                }
+                Console.WriteLine("REF " + v.name + " " + on + " path " + cam.actualRenderingPath + " volume " + layer.GetSettings<ScreenSpaceReflections>().enabled.value + " preset " + layer.GetSettings<ScreenSpaceReflections>().preset.value + " mv " + SystemInfo.supportsMotionVectors);
+            }
+        }
+    }
+    static void Save(RenderTexture rt, string path)
+    {
+        RenderTexture.active = rt; var t = new Texture2D(rt.width, rt.height, TextureFormat.RGBAHalf, false, true); t.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); t.Apply(); File.WriteAllBytes(path, t.GetRawTextureData()); UnityEngine.Object.DestroyImmediate(t); RenderTexture.active = null;
+    }
+}
