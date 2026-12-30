@@ -163,6 +163,7 @@ public partial class RendererManager : Node
         SplatDrawing.Free();
         ProbeRenderer.Free();
         CameraTasks.Free();
+        CameraEffects.Free();
         SkyboxManager.Reset();
         AssetManager.FreeAll();
     }
