@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Godot;
 using Renderite.Godot.Source.Helpers;
 using Renderite.Godot.Source.Splats;
@@ -30,12 +31,18 @@ public static class AmbientOcclusion
     /// The cameras that need marked surfaces. A single picture isn't worth that, it takes a while and changes shaders
     /// </summary>
     private static readonly HashSet<Rid> Lasting = [];
+    private static Rid _main;
 
     /// <param name="intensity">0 to 1, 0 removes it</param>
     /// <param name="isMain">The user's own view, unity blurs that less</param>
     /// <param name="isPicture">Only for one frame</param>
     public static void Set(Rid camera, float intensity, bool isMain = false, bool isPicture = false)
     {
+        if (isMain && _main != camera)
+        {
+            Remove(_main); //the other one of VR and desktop mode, which wouldn't follow the setting anymore
+            _main = camera;
+        }
         if (!AmbientOcclusionEffect.IsSupported || !(intensity > 1e-4f))
         {
             Remove(camera);
@@ -44,7 +51,8 @@ public static class AmbientOcclusion
         if (!isPicture && Lasting.Add(camera)) SplatMarks.SetNeeded(CameraEffect.AmbientOcclusion, true);
         if (!Effects.TryGetValue(camera, out var effect))
         {
-            Effects[camera] = effect = new AmbientOcclusionEffect();
+            AmbientOcclusionEffect.StartLoading();
+            Effects[camera] = effect = new AmbientOcclusionEffect { MustDraw = isPicture };
             CameraEffects.Set(camera, CameraEffect.AmbientOcclusion, effect);
         }
         effect.Intensity = Mathf.Min(intensity, 1f);
@@ -69,6 +77,10 @@ public partial class AmbientOcclusionEffect : CompositorEffect
 
     public float Intensity;
     public int BlurPasses;
+    /// <summary>
+    /// Waits for the shaders the first time, instead of leaving it out until they're compiled
+    /// </summary>
+    public bool MustDraw;
 
     /// <summary>
     /// The same as in AoCommon.glslinc
@@ -95,6 +107,10 @@ public partial class AmbientOcclusionEffect : CompositorEffect
     private static readonly Lazy<(Rid shader, Rid pipeline)> OcclusionShader = new(() => SplatShaders.LoadCompute("AoOcclusion"));
     private static readonly Lazy<(Rid shader, Rid pipeline)> BlurShader = new(() => SplatShaders.LoadCompute("AoBlur"));
     private static readonly Lazy<Rid> MarksShader = new(() => SplatShaders.Load("AoMarks")), ApplyShader = new(() => SplatShaders.Load("AoApply"));
+    private static readonly Lazy<Task> Loading = new(() => Task.Run(() =>
+        _ = (DepthShader.Value, OcclusionShader.Value, BlurShader.Value, MarksShader.Value, ApplyShader.Value)));
+    public static void StartLoading() => _ = Loading.Value;
+
     private static readonly Dictionary<long, Rid> MarksPipelines = new(), ApplyPipelines = new();
     private static Rid _nearest, _linear;
     private static bool _failed;
@@ -107,7 +123,7 @@ public partial class AmbientOcclusionEffect : CompositorEffect
 
     public override void _RenderCallback(int effectCallbackType, RenderData renderData)
     {
-        if (_failed) return;
+        if (_failed || (!MustDraw && !Loading.Value.IsCompleted)) return;
         try
         {
             Draw(renderData);
@@ -154,7 +170,7 @@ public partial class AmbientOcclusionEffect : CompositorEffect
             var sceneDepth = target.GetDepthLayer(view);
 
             Dispatch(DepthShader.Value, parameters, size, SplatShaders.Uniform(0, _nearest, sceneDepth), SplatShaders.Uniform(1, depth, Device.UniformType.Image));
-            if (SplatMarks.Enabled) DrawFullscreen(MarksPipelines, MarksShader.Value, FramebufferCacheRD.GetCacheMultipass([depth, sceneDepth], [], 1), true, parameters);
+            if (SplatMarks.Enabled) DrawFullscreen(MarksPipelines, MarksShader.Value, SafeCalls.GetFramebuffer(depth, sceneDepth), true, parameters);
             var source = depth;
             for (var level = 0; level < levels; level++)
             {
@@ -175,7 +191,7 @@ public partial class AmbientOcclusionEffect : CompositorEffect
                 Dispatch(BlurShader.Value, parameters, half, SplatShaders.Uniform(0, _linear, blur), SplatShaders.Uniform(1, occlusion, Device.UniformType.Image));
             }
 
-            DrawFullscreen(ApplyPipelines, ApplyShader.Value, FramebufferCacheRD.GetCacheMultipass([target.GetColorLayer(view), sceneDepth], [], 1), false, parameters,
+            DrawFullscreen(ApplyPipelines, ApplyShader.Value, SafeCalls.GetFramebuffer(target.GetColorLayer(view), sceneDepth), false, parameters,
                 SplatShaders.Uniform(0, _nearest, depth), SplatShaders.Uniform(1, _nearest, occlusion));
         }
     }
@@ -219,7 +235,7 @@ public partial class AmbientOcclusionEffect : CompositorEffect
     private static void Dispatch((Rid shader, Rid pipeline) compute, Parameters parameters, Vector2I size, params ReadOnlySpan<RDUniform> uniforms)
     {
         var device = SplatShaders.Device;
-        var set = UniformSetCacheRD.GetCache(compute.shader, 0, [..uniforms]);
+        var set = SafeCalls.GetUniformSet(compute.shader, 0, uniforms);
         var list = device.ComputeListBegin();
         device.ComputeListBindComputePipeline(list, compute.pipeline);
         device.ComputeListBindUniformSet(list, set, 0);
@@ -237,7 +253,7 @@ public partial class AmbientOcclusionEffect : CompositorEffect
         device.DrawListBindRenderPipeline(list, GetPipeline(pipelines, shader, framebuffer, marked));
         if (uniforms.Length > 0)
         {
-            device.DrawListBindUniformSet(list, UniformSetCacheRD.GetCache(shader, 0, [..uniforms]), 0);
+            device.DrawListBindUniformSet(list, SafeCalls.GetUniformSet(shader, 0, uniforms), 0);
             var bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<Parameters>(in parameters));
             device.DrawListSetPushConstant(list, bytes, (uint)bytes.Length);
         }

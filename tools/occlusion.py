@@ -78,9 +78,13 @@ def make_cases():
     return cases
 
 
-def prepare(cases):
+def prepare(cases, mode):
     for engine in ("godot", "unity"):
         os.makedirs(os.path.join(OUT, engine), exist_ok=True)
+    for case in cases:  # so that a failed run can't be compared with old pictures
+        path = os.path.join(OUT, mode, case["name"] + ".raw")
+        if os.path.exists(path):
+            os.remove(path)
     with open(os.path.join(ROOT, ".qa", ".gitignore"), "w") as f:
         f.write("*\n")
     with open(os.path.join(OUT, "cases.json"), "w") as f:
@@ -123,10 +127,12 @@ def run_godot(*arguments):
     result = subprocess.run([godot, "--path", ROOT, "--xr-mode", "off", "--windowed", "--resolution", "320x180", "--position", "0,0", "res://Scenes/QaOcclusion.tscn", "--", OUT, *arguments],
                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     text = result.stdout + result.stderr
-    with open(os.path.join(OUT, "godot.log"), "w", encoding="utf-8") as f:
+    with open(os.path.join(OUT, "times.log" if arguments else "godot.log"), "w", encoding="utf-8") as f:
         f.write(text)
     print(*sorted({line for line in text.splitlines() if "ERROR" in line or "Exception" in line or "occlusion:" in line})[:20], sep="\n")
     print(*(line for line in text.splitlines() if line.startswith("TIME")), sep="\n")
+    if result.returncode or "Fatal error" in text:
+        print(f"FAILED: godot ended with {result.returncode}, see the log in {OUT}")
 
 
 def load(engine, case):
@@ -147,6 +153,7 @@ def compare(cases):
     for case in cases:
         godot, unity = load("godot", case), load("unity", case)
         if godot is None:
+            print(f"{case['name']:16} FAILED: no picture from the renderer")
             continue
         godot = to_srgb(godot)
         if unity is None:
@@ -179,7 +186,7 @@ if __name__ == "__main__":
     if options.mode == "times":
         cases = [{**c, "width": w, "height": h, "name": f"{c['name']} {w}"} for c in cases if c["name"] in ("room", "camera") for w, h in ((1920, 1080), (3840, 2160))]
     if options.mode != "compare":
-        prepare(cases)
+        prepare(cases, "unity" if options.mode == "unity" else "godot")
     if options.mode == "unity":
         run_unity(*(os.path.abspath(i) if i else sys.exit("--amplify or --project is missing") for i in (options.amplify, options.project)))
     elif options.mode == "times":

@@ -44,7 +44,6 @@ public class CameraInstance : SceneInstance, ILodCamera
             _texture = texture;
         }
         UpdateBackground();
-        AmbientOcclusion.Set(_camera, state.postprocessing && _texture is not null ? AmbientOcclusion.CameraIntensity : 0f);
         InstanceValid = true;
         UpdateTransform();
         _transparent = state.clearMode is not CameraClearMode.Skybox && !HasOpaqueBackground;
@@ -64,7 +63,12 @@ public class CameraInstance : SceneInstance, ILodCamera
     }
     private bool IsDrawing => _state.enabled && _texture is not null && Base.IsVisibleInTree();
     private uint CullMask => _mask != 0 ? _mask : TransformNode.DefaultMask | (_state.renderPrivateUI ? TransformNode.PrivateMask : 0);
-    private void UpdateCullMask() => ViewContexts.Set(_camera, RenderingContext.Camera, CullMask, IsDrawing, _exclusion);
+    private void UpdateCullMask()
+    {
+        ViewContexts.Set(_camera, RenderingContext.Camera, CullMask, IsDrawing, _exclusion);
+        AmbientOcclusion.Set(_camera, Occlusion);
+    }
+    private float Occlusion => _state.postprocessing && IsDrawing ? AmbientOcclusion.CameraIntensity : 0f;
 
     private uint _lodMask;
     uint ILodCamera.LodMask
@@ -111,6 +115,7 @@ public class CameraInstance : SceneInstance, ILodCamera
         {
             var parent = i + 1 < _backdrops.Count ? _backdrops[i + 1].Viewport : _texture.GetViewport(_camera);
             _backdrops[i].Set(filters[i].ToArray(), _mask, parent, size.X, size.Y, _transparent, _environment?.GetRid() ?? new Rid());
+            AmbientOcclusion.Set(_backdrops[i].Camera, Occlusion);
             SetView(_backdrops[i].Camera);
         }
         return _backdrops;

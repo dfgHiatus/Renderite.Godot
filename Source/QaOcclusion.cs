@@ -73,6 +73,7 @@ public partial class QaOcclusion : Node
         catch (Exception e)
         {
             GD.PrintErr(e);
+            System.Environment.ExitCode = 1;
         }
         AmbientOcclusion.Remove(_camera.GetCameraRid());
         CameraEffects.Free();
@@ -107,7 +108,7 @@ public partial class QaOcclusion : Node
         _camera.Near = info.near;
         _camera.Far = info.far;
         _camera.LookAtFromPosition(Position(info.position, 0), Position(info.target, 0));
-        AmbientOcclusion.Set(_camera.GetCameraRid(), info.intensity, info.main);
+        AmbientOcclusion.Set(_camera.GetCameraRid(), info.intensity, info.main, true);
         await Frames(4);
         if (times) await Measure(info);
         var image = _viewport.GetTexture().GetImage();
@@ -123,7 +124,7 @@ public partial class QaOcclusion : Node
         RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
         foreach (var intensity in (float[])[0f, info.intensity, 0f, info.intensity])
         {
-            AmbientOcclusion.Set(_camera.GetCameraRid(), intensity, info.main);
+            AmbientOcclusion.Set(_camera.GetCameraRid(), intensity, info.main, true);
             await Frames(20);
             var card = new System.Collections.Generic.List<double>();
             var processor = new System.Collections.Generic.List<double>();
