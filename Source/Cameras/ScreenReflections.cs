@@ -193,7 +193,7 @@ public partial class ScreenReflectionsEffect : CompositorEffect
         target.CreateTexture(Context, MarksName, Device.DataFormat.R8Unorm, (uint)(Device.TextureUsageBits.ColorAttachmentBit | Device.TextureUsageBits.SamplingBit),
             Device.TextureSamples.Samples1, size, target.GetViewCount(), 1, true, false);
         var marks = target.GetTextureSlice(Context, MarksName, view, 0, 1, 1);
-        var framebuffer = FramebufferCacheRD.GetCacheMultipass([marks, target.GetDepthLayer(view)], [], 1);
+        var framebuffer = SafeCalls.GetFramebuffer(marks, target.GetDepthLayer(view));
         var format = device.FramebufferGetFormat(framebuffer);
         if (!MarkPipelines.TryGetValue(format, out var pipeline))
         {
@@ -230,10 +230,9 @@ public partial class ScreenReflectionsEffect : CompositorEffect
     {
         var device = SplatShaders.Device;
         var (shader, pipeline) = Shaders.Value[index];
-        var uniforms = new global::Godot.Collections.Array<RDUniform>();
-        foreach (var texture in textures) uniforms.Add(SplatShaders.Uniform(uniforms.Count, _sampler, texture));
-        foreach (var image in images) uniforms.Add(SplatShaders.Uniform(uniforms.Count, image, Device.UniformType.Image));
-        var set = SafeCalls.Call(uniforms, i => UniformSetCacheRD.GetCache(shader, 0, i));
+        var uniforms = textures.Select((texture, i) => SplatShaders.Uniform(i, _sampler, texture))
+            .Concat(images.Select((image, i) => SplatShaders.Uniform(textures.Length + i, image, Device.UniformType.Image))).ToArray();
+        var set = SafeCalls.GetUniformSet(shader, 0, uniforms);
         var list = device.ComputeListBegin();
         device.ComputeListBindComputePipeline(list, pipeline);
         device.ComputeListBindUniformSet(list, set, 0);
