@@ -39,6 +39,11 @@ public partial class InputManager : Node
         base._Ready();
         Instance = this;
         GetWindow().FilesDropped += (files => { _droppedFiles.AddRange(files); });
+        //the other window gets the releases then, and godot forgets its pressed keys without an event
+        GetWindow().FocusExited += () =>
+        {
+            if (!QaMode.Enabled) _inputState.keyboard.heldKeys.Clear();
+        };
     }
 
     public override void _Input(InputEvent @event)
