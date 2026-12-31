@@ -26,12 +26,12 @@ public static class ImageHelpers
                 var newData = new byte[data.Length];
                 for (var i = 0; i < data.Length; i += 4)
                 {
-                    newData[i + 0] = data[i + 3];
-                    newData[i + 1] = data[i + 0];
-                    newData[i + 2] = data[i + 1];
-                    newData[i + 3] = data[i + 2];
+                    newData[i + 0] = data[i + 1];
+                    newData[i + 1] = data[i + 2];
+                    newData[i + 2] = data[i + 3];
+                    newData[i + 3] = data[i + 0];
                 }
-                return Image.CreateFromData(width, height, useMipmaps, toGodot, newData);
+                return Image.CreateFromData(width, height, useMipmaps, format.ToGodotAll(), newData);
             }
             case TextureFormat.BGRA32:
             {
@@ -43,23 +43,23 @@ public static class ImageHelpers
                     newData[i + 2] = data[i + 0];
                     newData[i + 3] = data[i + 3];
                 }
-                return Image.CreateFromData(width, height, useMipmaps, toGodot, newData);
+                return Image.CreateFromData(width, height, useMipmaps, format.ToGodotAll(), newData);
             }
             case TextureFormat.ARGBHalf:
             {
                 var newData = new byte[data.Length];
                 for (var i = 0; i < data.Length; i += 8)
                 {
-                    newData[i + 0] = data[i + 6];
-                    newData[i + 1] = data[i + 7];
-                    newData[i + 2] = data[i + 0];
-                    newData[i + 3] = data[i + 1];
-                    newData[i + 4] = data[i + 2];
-                    newData[i + 5] = data[i + 3];
-                    newData[i + 6] = data[i + 4];
-                    newData[i + 7] = data[i + 5];
+                    newData[i + 0] = data[i + 2];
+                    newData[i + 1] = data[i + 3];
+                    newData[i + 2] = data[i + 4];
+                    newData[i + 3] = data[i + 5];
+                    newData[i + 4] = data[i + 6];
+                    newData[i + 5] = data[i + 7];
+                    newData[i + 6] = data[i + 0];
+                    newData[i + 7] = data[i + 1];
                 }
-                return Image.CreateFromData(width, height, useMipmaps, toGodot, newData);
+                return Image.CreateFromData(width, height, useMipmaps, format.ToGodotAll(), newData);
             }
             case TextureFormat.BGR565: //TODO: swizzling this one is a bit harder, since we need to swizzle individual bits
             default: return Image.CreateEmpty(width, height, false, Image.Format.Dxt5);
@@ -130,7 +130,7 @@ public static class ImageHelpers
         p_format switch
         {
             Image.Format.Astc8X8 => 2,
-            Image.Format.Dxt1 or Image.Format.RgtcR or Image.Format.Etc or Image.Format.Etc2R11 or Image.Format.Etc2R11S or Image.Format.Etc2Rgba8 or Image.Format.Etc2Rgb8A1 => 1,
+            Image.Format.Dxt1 or Image.Format.RgtcR or Image.Format.Etc or Image.Format.Etc2R11 or Image.Format.Etc2R11S or Image.Format.Etc2Rgb8 or Image.Format.Etc2Rgb8A1 => 1,
             _ => 0,
         };
     public static int GetFormatBlockSize(Image.Format p_format)

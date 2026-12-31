@@ -79,11 +79,11 @@ public static class EnumHelpers
             TextureFormat.R8 => Image.Format.R8,
             TextureFormat.RGB24 => Image.Format.Rgb8,
             TextureFormat.RGBA32 or TextureFormat.BGRA32 or TextureFormat.ARGB32 => Image.Format.Rgba8,
-            TextureFormat.RGB565 or TextureFormat.BGR565 => Image.Format.Rgb565,
+            TextureFormat.RGB565 => Image.Format.Rgb565,
             TextureFormat.RGBAHalf or TextureFormat.ARGBHalf => Image.Format.Rgbah,
             TextureFormat.RHalf => Image.Format.Rh,
             TextureFormat.RGHalf => Image.Format.Rgh,
-            TextureFormat.RGBAFloat or TextureFormat.ARGBFloat => Image.Format.Rgbaf,
+            TextureFormat.RGBAFloat => Image.Format.Rgbaf,
             TextureFormat.RFloat => Image.Format.Rf,
             TextureFormat.RGFloat => Image.Format.Rgf,
             TextureFormat.BC1 => Image.Format.Dxt1, //TODO: these names are fucking weird, is this correct?
