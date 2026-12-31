@@ -38,18 +38,19 @@ public class Bootstrapper
         GD.Print("Bootstrapper queue created.");
     }
 
-    public void LaunchResonite(string resonitePath, string dotnetExecutable, string hostArgs, string resoniteArgs)
+    public void LaunchResonite(string resonitePath, string dotnetExecutable, string[] hostArgs, string[] resoniteArgs)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = dotnetExecutable,
-            Arguments = $"{hostArgs} -shmprefix {ShmPrefix} {resoniteArgs} -renderer {Process.GetCurrentProcess().ProcessName}",
             WorkingDirectory = resonitePath,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        string[] args = [..hostArgs, "-shmprefix", ShmPrefix, ..resoniteArgs, "-renderer", Process.GetCurrentProcess().ProcessName];
+        foreach (var arg in args) startInfo.ArgumentList.Add(arg);
 
         _resoniteProcess = new Process
         {
@@ -75,7 +76,7 @@ public class Bootstrapper
             });
         };
 
-        GD.Print($"Starting Resonite with args {startInfo.Arguments}");
+        GD.Print($"Starting Resonite with args {string.Join(" ", args.Select(i => i == "" || i.Contains(' ') ? $"\"{i}\"" : i))}");
         try
         {
             _resoniteProcess.Start();

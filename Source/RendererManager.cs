@@ -113,7 +113,7 @@ public partial class RendererManager : Node
         {
             ResoniteInstall.Check(path);
             var (executable, hostArgs) = ResoniteInstall.GetHostCommand(path, dotnetExecutable);
-            _bootstrapper.LaunchResonite(path, executable, hostArgs, ResoniteInstall.AddModLoader(path, resoniteArgs).Join(" "));
+            _bootstrapper.LaunchResonite(path, executable, hostArgs, ResoniteInstall.AddModLoader(path, resoniteArgs));
         }
         if (resonitePath is not null) Launch(resonitePath);
         else
