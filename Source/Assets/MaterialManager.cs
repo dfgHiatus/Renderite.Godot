@@ -52,7 +52,8 @@ public class MaterialManager
 
     public Dictionary<string, ShaderInstance> Shaders = new();
     public Dictionary<int, ShaderInstance> ShaderMap = new();
-    public Dictionary<int, MaterialInstance> Materials = new();
+    //written on a messaging thread, read on the main thread
+    public readonly ConcurrentDictionary<int, MaterialInstance> Materials = new();
     public readonly ConcurrentDictionary<int, PropertyBlock> PropertyBlocks = new();
     
     private static string ShaderPath(string shaderName) => $"res://Resources/Shaders/{shaderName}.gdshader";
@@ -74,6 +75,21 @@ public class MaterialManager
     }
 
     public void Handle(ShaderUpload command)
+    {
+        try
+        {
+            Load(command);
+        }
+        finally //the host waits for the answer, also if the shader can't be loaded
+        {
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(new ShaderUploadResult
+            {
+                assetId = command.assetId,
+                instanceChanged = true,
+            });
+        }
+    }
+    private void Load(ShaderUpload command)
     {
         //with the mod it's already the name and keywords
         var file = command.file;
@@ -110,13 +126,6 @@ public class MaterialManager
             Shaders[file] = shader;
             ShaderMap[command.assetId] = shader;
         }
-        
-        var result = new ShaderUploadResult
-        {
-            assetId = command.assetId,
-            instanceChanged = true,
-        };
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
     }
     public void Handle(UnloadMaterialPropertyBlock command)
     {
@@ -145,6 +154,17 @@ public class MaterialManager
     }
 
     public void Handle(MaterialsUpdateBatch command)
+    {
+        try
+        {
+            Apply(command);
+        }
+        finally //the host doesn't update these materials again before it has the answer, and expects exactly one
+        {
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(new MaterialsUpdateBatchResult { updateBatchId = command.updateBatchId });
+        }
+    }
+    private void Apply(MaterialsUpdateBatch command)
     {
         var instanceChangedBuffer = new BitSpan(SharedMemoryAccessor.Instance.AccessData(command.instanceChangedBuffer));
         var reader = new MaterialUpdateReader(command, instanceChangedBuffer);
@@ -181,7 +201,7 @@ public class MaterialManager
                         if (!Materials.TryGetValue(update.propertyID, out var mat))
                         {
                             mat = new MaterialInstance();
-                            Materials.Add(update.propertyID, mat);
+                            Materials[update.propertyID] = mat;
                             instanceChanged = true;
                         }
                         materialTarget = mat;
@@ -293,10 +313,10 @@ public class MaterialManager
         }
         finally
         {
+            //first, because EndUpdate can throw and the host reads this either way
+            if (instanceChanged.HasValue) reader.WriteInstanceChanged(instanceChanged.Value);
             materialTarget?.EndUpdate();
         }
-        if (instanceChanged.HasValue) reader.WriteInstanceChanged(instanceChanged.Value);
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(new MaterialsUpdateBatchResult { updateBatchId = command.updateBatchId });
     }
 
     /// <summary>
