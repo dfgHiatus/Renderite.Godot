@@ -331,9 +331,7 @@ public partial class RenderSpace : Node3D
         {
             if (meshState.renderableIndex < 0) break;
             var mesh = list[meshState.renderableIndex];
-            var assetId = meshState.meshAssetId;
-            mesh.Mesh = RendererManager.Instance.AssetManager.GetMesh(assetId);
-            mesh.SetSortingOrder(meshState.sortingOrder, IsOverlay);
+            var changed = mesh.SetSortingOrder(meshState.sortingOrder, IsOverlay);
             mesh.ShadowCasting = meshState.shadowCastMode.ToGodot();
             //MotionVectorGenerationMode is ignored, seems unity specific
             if (meshState.materialCount >= 0)
@@ -353,8 +351,11 @@ public partial class RenderSpace : Node3D
                         blocks[i] = RendererManager.Instance.AssetManager.MaterialManager.PropertyBlocks.GetValueOrDefault(materials[materialsIndex++]);
                     mesh.PropertyBlocks = blocks;
                 }
-                mesh.UpdateMaterials();
+                changed = true;
             }
+            var asset = RendererManager.Instance.AssetManager.GetMesh(meshState.meshAssetId);
+            if (mesh.Mesh != asset) mesh.Mesh = asset; //also updates the materials
+            else if (changed) mesh.UpdateMaterials();
         }
     }
 }
