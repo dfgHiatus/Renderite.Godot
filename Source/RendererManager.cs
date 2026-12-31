@@ -220,11 +220,16 @@ public partial class RendererManager : Node
                 return;
         } // Maybe don't tight loop here?
 
-        if (_frameData != null)
+        //cleared first: if applying it fails it must not be applied again, removals are by index and would hit other objects then
+        var frameData = _frameData;
+        _frameData = null;
+        try
         {
-            HandleFrameUpdate(_frameData);
-            PackerMemoryPool.Instance.Return(_frameData);
-            _frameData = null;
+            HandleFrameUpdate(frameData);
+        }
+        finally
+        {
+            PackerMemoryPool.Instance.Return(frameData);
         }
     }
 
@@ -366,6 +371,11 @@ public partial class RendererManager : Node
         try
         {
             if (!_closing) HandleRenderCommand(command);
+        }
+        //the queue would stop for good. without init nothing works, so that may still fail
+        catch (Exception ex) when (_initReceived && command is not RendererInitData)
+        {
+            if (!_closing) GD.PushError($"Can't handle {command.GetType().Name}: {ex}");
         }
         finally
         {
