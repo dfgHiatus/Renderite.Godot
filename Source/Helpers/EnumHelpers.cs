@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using Godot;
 using Renderite.Shared;
 
@@ -100,14 +99,6 @@ public static class EnumHelpers
             TextureFormat.ASTC_8x8 => Image.Format.Astc8X8,
             _ => (Image.Format)(-1)
         };
-    public static Chirality ToGodot(XRPositionalTracker.TrackerHand hand) => hand switch
-    {
-        XRPositionalTracker.TrackerHand.Unknown => throw new InvalidEnumArgumentException(),
-        XRPositionalTracker.TrackerHand.Left => Chirality.Left,
-        XRPositionalTracker.TrackerHand.Right => Chirality.Right,
-        XRPositionalTracker.TrackerHand.Max => throw new InvalidEnumArgumentException(),
-        _ => throw new InvalidEnumArgumentException(),
-    };
     /// <summary>
     /// Godot decides by shader uniform whether a texture is decoded from sRGB, unity by texture. The shaders use these flags to
     /// correct the ones where that differs. Only formats that have an sRGB variant are ever decoded, in both
