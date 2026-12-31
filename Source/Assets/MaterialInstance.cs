@@ -448,24 +448,6 @@ public class MaterialInstance
     //only while holding _lock
     private readonly Dictionary<int, TextureEntry> _textureCache = new();
 
-    /*
-    private Rid _currentShader;
-    private void ChangeShader(Rid shaderRid)
-    {
-        if (MaterialRid == new Rid()) return;
-        if (shaderRid == new Rid() || _currentShader == new Rid())
-        {
-            RenderingServer.MaterialSetShader(MaterialRid, shaderRid);
-            _currentShader = shaderRid;
-            return;
-        }
-        var list = RenderingServer.GetShaderParameterList(_currentShader).Select(i => i["name"].AsStringName()).Select(i => (i, RenderingServer.MaterialGetParam(MaterialRid, i))).ToArray();
-        RenderingServer.MaterialSetShader(MaterialRid, shaderRid);
-        foreach (var param in list) RenderingServer.MaterialSetParam(MaterialRid, param.Item1, param.Item2);
-        _currentShader = shaderRid;
-    }
-    */
-
     public void ChangeBaseShader(ShaderVariant value, ShaderVariant mask)
     {
         bool changesDepth;
