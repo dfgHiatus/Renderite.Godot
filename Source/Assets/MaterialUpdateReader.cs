@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Godot;
 using Renderite.Godot.Source.SharedMemory;
 using Renderite.Shared;
@@ -35,7 +34,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
 
     public void WriteInstanceChanged(bool instanceChanged) => _instanceChangedBuffer[_instanceChangedIndex++] = instanceChanged;
 
-    //public MaterialPropertyUpdate ReadUpdate() => ReadValue(ref _updateBufferIndex, ref _updateIndex, ref _updateBuffer, batch.materialUpdates);
     public MaterialPropertyUpdate ReadUpdate()
     {
         if (_updateIndex == _updateBuffer.Length)
@@ -49,7 +47,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return _updateBuffer[_updateIndex++];
     }
 
-    //public int ReadInt() => ReadValue(ref _intBufferIndex, ref _intIndex, ref _intBuffer, batch.intBuffers);
     public int ReadInt()
     {
         if (_intIndex == _intBuffer.Length)
@@ -63,7 +60,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return _intBuffer[_intIndex++];
     }
 
-    //public float ReadFloat() => ReadValue(ref _floatBufferIndex, ref _floatIndex, ref _floatBuffer, batch.floatBuffers);
     public float ReadFloat()
     {
         if (_floatIndex == _floatBuffer.Length)
@@ -77,7 +73,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return _floatBuffer[_floatIndex++];
     }
 
-    //public Vector4 ReadVector() => ReadValue(ref _vectorBufferIndex, ref _vectorIndex, ref _vectorBuffer, batch.float4Buffers);
     public Vector4 ReadVector()
     {
         if (_vectorIndex == _vectorBuffer.Length)
@@ -91,7 +86,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return _vectorBuffer[_vectorIndex++];
     }
 
-    //public Projection ReadMatrix() => ReadValue(ref _matrixBufferIndex, ref _matrixIndex, ref _matrixBuffer, batch.matrixBuffers);
     public Projection ReadMatrix()
     {
         if (_matrixIndex == _matrixBuffer.Length)
@@ -105,7 +99,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return _matrixBuffer[_matrixIndex++];
     }
 
-    //public unsafe Span<float> AccessFloatArray() => AccessArray(ref _floatBufferIndex, ref _floatIndex, ref _floatBuffer, batch.floatBuffers);
     public Span<float> AccessFloatArray()
     {
         var length = ReadInt();
@@ -122,7 +115,6 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         return span;
     }
 
-    //public unsafe Span<Vector4> AccessVectorArray() => AccessArray(ref _vectorBufferIndex, ref _vectorIndex, ref _vectorBuffer, batch.float4Buffers);
     public Span<Vector4> AccessVectorArray()
     {
         var length = ReadInt();
@@ -137,48 +129,5 @@ public ref struct MaterialUpdateReader(MaterialsUpdateBatch batch, BitSpan insta
         var span = _vectorBuffer.Slice(_vectorIndex, length);
         _vectorIndex += length;
         return span;
-    }
-
-    private unsafe T ReadValue<T, S>(
-        ref int bufferIndex,
-        ref int valueIndex,
-        ref Span<T> buffer,
-        List<SharedMemoryBufferDescriptor<S>> list)
-        where T : unmanaged
-        where S : unmanaged
-    {
-        if (valueIndex == buffer.Length)
-            buffer = FetchNextBuffer<T, S>(ref bufferIndex, ref valueIndex, list);
-        return buffer[valueIndex++];
-    }
-
-    private unsafe Span<T> AccessArray<T, S>(
-        ref int bufferIndex,
-        ref int valueIndex,
-        ref Span<T> buffer,
-        List<SharedMemoryBufferDescriptor<S>> list)
-        where T : unmanaged
-        where S : unmanaged
-    {
-        var length = ReadInt();
-        if (length + valueIndex >= buffer.Length)
-            buffer = FetchNextBuffer<T, S>(ref bufferIndex, ref valueIndex, list);
-        var span = buffer.Slice(valueIndex, length);
-        valueIndex += length;
-        return span;
-    }
-
-    private Span<T> FetchNextBuffer<T, S>(
-        ref int bufferIndex,
-        ref int valueIndex,
-        List<SharedMemoryBufferDescriptor<S>> list)
-        where T : unmanaged
-        where S : unmanaged
-    {
-        if (bufferIndex >= list.Count)
-            throw new InvalidOperationException($"Next buffer of type {typeof(T)} does not exist!");
-        var bufferDescriptor = list[bufferIndex++];
-        valueIndex = 0;
-        return SharedMemoryAccessor.Instance.AccessData(bufferDescriptor.As<T>());
     }
 }

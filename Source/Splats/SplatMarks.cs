@@ -27,6 +27,7 @@ public static class SplatMarks
     /// Call this for materials with a queue above 2500, before MaterialInstance.UpdateSplatMark
     /// </summary>
     public static void Register(MaterialInstance material) => Late[material] = true;
+    public static void Unregister(MaterialInstance material) => Late.TryRemove(material, out _);
 
     /// <summary>
     /// Changes the materials on another thread, because that can take a while. Main thread only
