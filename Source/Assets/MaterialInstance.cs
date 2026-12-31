@@ -370,16 +370,29 @@ public class MaterialInstance
 
     public void SetTexture(int id, TextureEntry entry)
     {
-        foreach (var (name, value) in TextureParameters(id, entry)) SetParam(name, value);
-
-        if (_textureCache.TryGetValue(id, out var existing) && existing is not null) existing.FlagsChanged -= EntryOnFlagsChanged;
-        _textureCache[id] = entry;
-        if (entry is not null) entry.FlagsChanged += EntryOnFlagsChanged;
+        lock (_lock)
+        {
+            if (_textureCache.TryGetValue(id, out var existing) && existing is not null) existing.FlagsChanged -= EntryOnFlagsChanged;
+            _textureCache[id] = entry;
+            if (entry is not null) entry.FlagsChanged += EntryOnFlagsChanged;
+            //last, the flags can change on the main thread at any time
+            foreach (var (name, value) in TextureParameters(id, entry)) SetParam(name, value);
+        }
     }
     private void EntryOnFlagsChanged(TextureEntry obj)
     {
-        foreach (var id in _textureCache.Where(i => i.Value == obj).Select(i => i.Key))
-            foreach (var (name, value) in FlagsParameters(id, obj)) SetParam(name, value);
+        lock (_lock)
+            foreach (var id in _textureCache.Where(i => i.Value == obj).Select(i => i.Key))
+                foreach (var (name, value) in FlagsParameters(id, obj)) SetParam(name, value);
+    }
+    private void ReleaseTextures()
+    {
+        lock (_lock)
+        {
+            foreach (var entry in _textureCache.Values)
+                if (entry is not null) entry.FlagsChanged -= EntryOnFlagsChanged;
+            _textureCache.Clear();
+        }
     }
 
     public ShaderInstance Shader
@@ -405,8 +418,7 @@ public class MaterialInstance
                     ApplyParams(copy, material);
             UpdatePasses();
             //_paramCache.Clear();
-            foreach (var entry in _textureCache.Where(i => i.Value is not null)) entry.Value.FlagsChanged -= EntryOnFlagsChanged;
-            _textureCache.Clear();
+            ReleaseTextures();
             ShaderChanged?.Invoke(this);
         }
     }
@@ -433,7 +445,8 @@ public class MaterialInstance
     public ShaderVariant Variant;
 
     //public Dictionary<int, Variant> _paramCache = new();
-    public Dictionary<int, TextureEntry> _textureCache = new();
+    //only while holding _lock
+    private readonly Dictionary<int, TextureEntry> _textureCache = new();
 
     /*
     private Rid _currentShader;
