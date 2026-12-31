@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using Godot;
 using Renderite.Shared;
 
@@ -44,34 +43,11 @@ public static class EnumHelpers
     };
     private static readonly Lazy<bool> Etc2 = new(() => RenderingServer.HasOsFeature("etc2"));
     private static readonly Lazy<bool> Astc = new(() => RenderingServer.HasOsFeature("astc"));
-    public static Image.Format ToGodot(this TextureFormat format) => 
-        format switch
-        {
-            TextureFormat.Alpha8 => Image.Format.L8,
-            TextureFormat.R8 => Image.Format.R8,
-            TextureFormat.RGB24 => Image.Format.Rgb8,
-            TextureFormat.RGBA32 => Image.Format.Rgba8,
-            TextureFormat.RGB565 => Image.Format.Rgb565,
-            TextureFormat.RGBAHalf => Image.Format.Rgbah,
-            TextureFormat.RHalf => Image.Format.Rh,
-            TextureFormat.RGHalf => Image.Format.Rgh,
-            TextureFormat.RGBAFloat => Image.Format.Rgbaf,
-            TextureFormat.RFloat => Image.Format.Rf,
-            TextureFormat.RGFloat => Image.Format.Rgf,
-            TextureFormat.BC1 => Image.Format.Dxt1, //TODO: these names are fucking weird, is this correct?
-            TextureFormat.BC2 => Image.Format.Dxt3,
-            TextureFormat.BC3 => Image.Format.Dxt5,
-            TextureFormat.BC7 => Image.Format.BptcRgba,
-            //TextureFormat.BC4 => Image.Format.RgtcR,
-            //TextureFormat.BC5 => Image.Format.RgtcRg,
-            TextureFormat.BC6H => Image.Format.BptcRgbfu,
-            TextureFormat.ETC2_RGB => Image.Format.Etc2Rgb8,
-            TextureFormat.ETC2_RGBA1 => Image.Format.Etc2Rgb8A1,
-            TextureFormat.ETC2_RGBA8 => Image.Format.Etc2Rgba8,
-            TextureFormat.ASTC_4x4 => Image.Format.Astc4X4,
-            TextureFormat.ASTC_8x8 => Image.Format.Astc8X8,
-            _ => (Image.Format)(-1)
-        };
+    /// <summary>
+    /// -1 also for formats whose bytes have to be reordered first, see ImageHelpers.Create
+    /// </summary>
+    public static Image.Format ToGodot(this TextureFormat format) =>
+        format is TextureFormat.ARGB32 or TextureFormat.BGRA32 or TextureFormat.ARGBHalf ? (Image.Format)(-1) : format.ToGodotAll();
     public static Image.Format ToGodotAll(this TextureFormat format) => 
         format switch
         {
@@ -100,14 +76,6 @@ public static class EnumHelpers
             TextureFormat.ASTC_8x8 => Image.Format.Astc8X8,
             _ => (Image.Format)(-1)
         };
-    public static Chirality ToGodot(XRPositionalTracker.TrackerHand hand) => hand switch
-    {
-        XRPositionalTracker.TrackerHand.Unknown => throw new InvalidEnumArgumentException(),
-        XRPositionalTracker.TrackerHand.Left => Chirality.Left,
-        XRPositionalTracker.TrackerHand.Right => Chirality.Right,
-        XRPositionalTracker.TrackerHand.Max => throw new InvalidEnumArgumentException(),
-        _ => throw new InvalidEnumArgumentException(),
-    };
     /// <summary>
     /// Godot decides by shader uniform whether a texture is decoded from sRGB, unity by texture. The shaders use these flags to
     /// correct the ones where that differs. Only formats that have an sRGB variant are ever decoded, in both

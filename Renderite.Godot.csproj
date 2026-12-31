@@ -12,6 +12,10 @@
         <RenderitePath Condition="Exists('/media/linux_data/Steam/steamapps/common/Resonite/Renderer/')">/media/linux_data/Steam/steamapps/common/Resonite/Renderer/</RenderitePath>
     </PropertyGroup>
 
+    <ItemGroup>
+        <Compile Remove="tools/**" />
+    </ItemGroup>
+
     <!-- Without Resonite, and for releases (environment variable RenderiteFromNuGet=true), use the same libraries from NuGet.
          This has to be the version of Renderite.Shared that Resonite uses -->
     <PropertyGroup Condition="!Exists('$(RenderitePath)Renderite.Renderer_Data/Managed/Renderite.Shared.dll')">

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Godot;
 using Renderite.Shared;
 
@@ -7,14 +6,6 @@ namespace Renderite.Godot.Source.Helpers;
 
 public static class ImageHelpers
 {
-    public static readonly TextureFormat[] SwizzleFormats =
-    [
-        TextureFormat.ARGB32, //RGBA32
-        TextureFormat.BGRA32, //RGBA32
-        TextureFormat.BGR565, //RGB565
-        TextureFormat.ARGBHalf, //RGBAHalf
-        TextureFormat.ARGBFloat, //RGBAFloat
-    ];
     public static Image Create(int width, int height, bool useMipmaps, TextureFormat format, ReadOnlySpan<byte> data)
     {
         var toGodot = format.ToGodot();
