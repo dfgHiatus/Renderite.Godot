@@ -38,18 +38,19 @@ public class Bootstrapper
         GD.Print("Bootstrapper queue created.");
     }
 
-    public void LaunchResonite(string resonitePath, string dotnetExecutable, string hostArgs, string resoniteArgs)
+    public void LaunchResonite(string resonitePath, string dotnetExecutable, string[] hostArgs, string[] resoniteArgs)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = dotnetExecutable,
-            Arguments = $"{hostArgs} -shmprefix {ShmPrefix} {resoniteArgs} -renderer {Process.GetCurrentProcess().ProcessName}",
             WorkingDirectory = resonitePath,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        string[] args = [..hostArgs, "-shmprefix", ShmPrefix, ..resoniteArgs, "-renderer", Process.GetCurrentProcess().ProcessName];
+        foreach (var arg in args) startInfo.ArgumentList.Add(arg);
 
         _resoniteProcess = new Process
         {
@@ -75,7 +76,7 @@ public class Bootstrapper
             });
         };
 
-        GD.Print($"Starting Resonite with args {startInfo.Arguments}");
+        GD.Print($"Starting Resonite with args {string.Join(" ", args.Select(i => i == "" || i.Contains(' ') ? $"\"{i}\"" : i))}");
         try
         {
             _resoniteProcess.Start();
@@ -88,6 +89,28 @@ public class Bootstrapper
         }
         _resoniteProcess.BeginOutputReadLine();
         _resoniteProcess.BeginErrorReadLine();
+    }
+
+    /// <summary>
+    /// Notices when the host quits, if it was started separately. Call this while it's surely running, its id can belong to another process later
+    /// </summary>
+    public void WatchHost(int processId)
+    {
+        if (_resoniteProcess is not null) return;
+        try
+        {
+            _resoniteProcess = Process.GetProcessById(processId);
+            _resoniteProcess.Exited += (sender, e) =>
+            {
+                ResoniteQuit = true;
+                WhileRunning(() => _onExit?.Invoke());
+            };
+            _resoniteProcess.EnableRaisingEvents = true;
+        }
+        catch (Exception e) //it runs as another user, for example
+        {
+            GD.PushWarning($"Can't watch the Resonite process, this program has to be ended by hand if it crashes: {e.Message}");
+        }
     }
 
     private readonly object _lock = new();

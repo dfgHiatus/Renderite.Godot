@@ -370,16 +370,29 @@ public class MaterialInstance
 
     public void SetTexture(int id, TextureEntry entry)
     {
-        foreach (var (name, value) in TextureParameters(id, entry)) SetParam(name, value);
-
-        if (_textureCache.TryGetValue(id, out var existing) && existing is not null) existing.FlagsChanged -= EntryOnFlagsChanged;
-        _textureCache[id] = entry;
-        if (entry is not null) entry.FlagsChanged += EntryOnFlagsChanged;
+        lock (_lock)
+        {
+            if (_textureCache.TryGetValue(id, out var existing) && existing is not null) existing.FlagsChanged -= EntryOnFlagsChanged;
+            _textureCache[id] = entry;
+            if (entry is not null) entry.FlagsChanged += EntryOnFlagsChanged;
+            //last, the flags can change on the main thread at any time
+            foreach (var (name, value) in TextureParameters(id, entry)) SetParam(name, value);
+        }
     }
     private void EntryOnFlagsChanged(TextureEntry obj)
     {
-        foreach (var id in _textureCache.Where(i => i.Value == obj).Select(i => i.Key))
-            foreach (var (name, value) in FlagsParameters(id, obj)) SetParam(name, value);
+        lock (_lock)
+            foreach (var id in _textureCache.Where(i => i.Value == obj).Select(i => i.Key))
+                foreach (var (name, value) in FlagsParameters(id, obj)) SetParam(name, value);
+    }
+    private void ReleaseTextures()
+    {
+        lock (_lock)
+        {
+            foreach (var entry in _textureCache.Values)
+                if (entry is not null) entry.FlagsChanged -= EntryOnFlagsChanged;
+            _textureCache.Clear();
+        }
     }
 
     public ShaderInstance Shader
@@ -405,8 +418,7 @@ public class MaterialInstance
                     ApplyParams(copy, material);
             UpdatePasses();
             //_paramCache.Clear();
-            foreach (var entry in _textureCache.Where(i => i.Value is not null)) entry.Value.FlagsChanged -= EntryOnFlagsChanged;
-            _textureCache.Clear();
+            ReleaseTextures();
             ShaderChanged?.Invoke(this);
         }
     }
@@ -433,25 +445,8 @@ public class MaterialInstance
     public ShaderVariant Variant;
 
     //public Dictionary<int, Variant> _paramCache = new();
-    public Dictionary<int, TextureEntry> _textureCache = new();
-
-    /*
-    private Rid _currentShader;
-    private void ChangeShader(Rid shaderRid)
-    {
-        if (MaterialRid == new Rid()) return;
-        if (shaderRid == new Rid() || _currentShader == new Rid())
-        {
-            RenderingServer.MaterialSetShader(MaterialRid, shaderRid);
-            _currentShader = shaderRid;
-            return;
-        }
-        var list = RenderingServer.GetShaderParameterList(_currentShader).Select(i => i["name"].AsStringName()).Select(i => (i, RenderingServer.MaterialGetParam(MaterialRid, i))).ToArray();
-        RenderingServer.MaterialSetShader(MaterialRid, shaderRid);
-        foreach (var param in list) RenderingServer.MaterialSetParam(MaterialRid, param.Item1, param.Item2);
-        _currentShader = shaderRid;
-    }
-    */
+    //only while holding _lock
+    private readonly Dictionary<int, TextureEntry> _textureCache = new();
 
     public void ChangeBaseShader(ShaderVariant value, ShaderVariant mask)
     {
@@ -634,6 +629,7 @@ public class MaterialInstance
     public void ReleaseSky() => ReleaseCopy(null, false, ShaderVariant.Sky);
     private Rid AcquireCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null)
     {
+        if (!MaterialRid.IsValid) return new Rid(); //see Cleanup
         _ = Shader?.ColorUniforms;
         lock (_lock)
         {
@@ -777,16 +773,39 @@ public class MaterialInstance
         for (var i = 0; i < values.Length; i++) RenderingServer.MaterialSetParam(copy.Passes[i], Shader.PassUniform, values[i]);
     }
 
-    //TODO: apparently frooxengine just doesn't remove materials? uhhhhhhh?
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<MaterialInstance> Unloaded = new();
+    /// <summary>
+    /// The host doesn't need it anymore. It's freed later, because the main thread can be using it right now
+    /// </summary>
+    public void Unload() => Unloaded.Enqueue(this);
+    /// <summary>
+    /// Main thread only
+    /// </summary>
+    public static void FreeUnloaded()
+    {
+        while (Unloaded.TryDequeue(out var material)) material.Cleanup();
+    }
+
+    /// <summary>
+    /// Renderers can still have this afterwards. There are no copies left for them to release, and they only get empty materials.
+    /// Main thread only
+    /// </summary>
     public void Cleanup()
     {
-        foreach (var material in _copies.SelectMany(i => i.Passes)) RenderingServer.FreeRid(material);
-        _copies.Clear();
-        lock (_particleShaders)
-            _particleShaders.TryRemove(ShaderVariant.Sky, out _); //see ReleaseSky
-        //_paramCache.Clear();
-        foreach (var entry in _textureCache.Values)
-            if (entry is not null) entry.FlagsChanged -= EntryOnFlagsChanged;
-        _textureCache.Clear();
+        SkyboxManager.Remove(this);
+        SplatMarks.Unregister(this);
+        UsingProbes.TryRemove(this, out _);
+        ReleaseTextures();
+        Mask = default; //without its material, a restored mask would be visible
+        lock (_lock)
+        {
+            foreach (var copy in _copies)
+            {
+                if (copy.Block is not null) copy.Block.Changed -= OnBlockChanged;
+                foreach (var material in copy.Passes) RenderingServer.FreeRid(material);
+            }
+            _copies.Clear();
+            MaterialRid = new Rid();
+        }
     }
 }

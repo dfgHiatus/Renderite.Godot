@@ -127,6 +127,10 @@ public class MaterialManager
             ShaderMap[command.assetId] = shader;
         }
     }
+    public void Handle(UnloadMaterial command)
+    {
+        if (Materials.TryRemove(command.assetId, out var material)) material.Unload();
+    }
     public void Handle(UnloadMaterialPropertyBlock command)
     {
         if (PropertyBlocks.TryRemove(command.assetId, out var block)) block.Cleanup();

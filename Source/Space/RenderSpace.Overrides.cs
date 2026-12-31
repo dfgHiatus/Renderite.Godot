@@ -53,17 +53,10 @@ public partial class RenderSpace
             foreach (var state in SharedMemoryAccessor.Instance.AccessData(materials.states))
             {
                 if (state.renderableIndex < 0) break;
-                _materialOverrides[state.renderableIndex].UpdateState(state.context, GetRenderer(state.packedMeshRendererIndex),
+                _materialOverrides[state.renderableIndex].UpdateState(state.context, GetMeshRenderer(state.packedMeshRendererIndex),
                     overrides.Slice(index, state.materrialOverrideCount).ToArray());
                 index += state.materrialOverrideCount;
             }
         }
-    }
-
-    private MeshInstance GetRenderer(int packedIndex)
-    {
-        if (packedIndex == -1) return null;
-        IdPacker<MeshRendererType>.Unpack(packedIndex, out var index, out var type);
-        return type is MeshRendererType.SkinnedMeshRenderer ? SkinnedMeshes.ElementAtOrDefault(index) : Meshes.ElementAtOrDefault(index);
     }
 }
