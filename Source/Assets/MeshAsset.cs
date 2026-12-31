@@ -489,11 +489,8 @@ public class MeshAsset
             var usesUV7 = meshUploadData.vertexAttributes.Any(i => i.attribute is VertexAttributeType.UV7);
             var usesBones = boneWeightCount > 0;
 
-            //var usesBoneWeights = meshUploadData.vertexAttributes.Any(i => i.attribute is VertexAttributeType.BoneWeights);
-            //var usesBoneIndices = meshUploadData.vertexAttributes.Any(i => i.attribute is VertexAttributeType.BoneIndicies);
-
             //GD.Print($"vertCount {vertCount} boneWeightCount {boneWeightCount} boneCount {boneCount}");
-            //GD.Print($"---\npos: {usesPosition} normal: {usesNormal} tangent: {usesTangent} color: {usesColor}\nuv0: {usesUV0} uv1: {usesUV1} uv2: {usesUV2} uv3: {usesUV3} uv4: {usesUV4} uv5: {usesUV5} uv6: {usesUV6} uv7 {usesUV7}\nweights: {usesBoneWeights} indices: {usesBoneIndices}");
+            //GD.Print($"---\npos: {usesPosition} normal: {usesNormal} tangent: {usesTangent} color: {usesColor}\nuv0: {usesUV0} uv1: {usesUV1} uv2: {usesUV2} uv3: {usesUV3} uv4: {usesUV4} uv5: {usesUV5} uv6: {usesUV6} uv7 {usesUV7}");
 
             var positionList = new List<Vector3>(usesPosition ? vertCount : 0);
             var normalList = new List<Vector3>(usesNormal ? vertCount : 0);
@@ -680,89 +677,6 @@ public class MeshAsset
 
                         break;
                     }
-                    /*
-                    case VertexAttributeType.BoneWeights:
-                    {
-                        if (dimension > 4) use8Bones = true;
-                        if (format is not (VertexAttributeFormat.Float32 or VertexAttributeFormat.Half16 or VertexAttributeFormat.UNorm8 or VertexAttributeFormat.UNorm16))
-                        {
-                            vertexActions.Add(use8Bones ? () => weightList.AddRange(0, 0, 0, 0, 0, 0, 0, 0) : () => weightList.AddRange(0, 0, 0, 0));
-                            break;
-                        }
-                        Func<float> readMethod = format switch
-                        {
-                            VertexAttributeFormat.Float32 => () => vertReader.ReadSingle(),
-                            VertexAttributeFormat.Half16 => () => (float)vertReader.ReadHalf(),
-                            VertexAttributeFormat.UNorm8 => () => Mathf.Remap(vertReader.ReadByte(), byte.MinValue, byte.MaxValue, 0f, 1f),
-                            VertexAttributeFormat.UNorm16 => () => Mathf.Remap(vertReader.ReadUInt16(), ushort.MinValue, ushort.MaxValue, 0f, 1f),
-                            _ => throw new ArgumentOutOfRangeException(), //should never happen
-                        };
-
-                        var maxCount = use8Bones ? 8 : 4;
-                        var toRead = Mathf.Min(maxCount, dimension);
-
-                        used = toRead * format switch
-                        {
-                            VertexAttributeFormat.Float32 => 4,
-                            VertexAttributeFormat.Half16 => 2,
-                            VertexAttributeFormat.UNorm8 => 1,
-                            VertexAttributeFormat.UNorm16 => 2,
-                        };
-                        vertexActions.Add(() => weightList.AddRange(Enumerable.Range(0, toRead).Select(_ => readMethod.Invoke())));
-                        if (toRead < maxCount)
-                        {
-                            var bufferCount = maxCount - toRead;
-                            vertexActions.Add(() => weightList.AddRange(Enumerable.Range(0, bufferCount).Select(_ => 0f)));
-                        }
-                        break;
-                    }
-                    case VertexAttributeType.BoneIndicies:
-                    {
-                        if (dimension > 4) use8Bones = true;
-                        if (format is not
-                            (VertexAttributeFormat.SInt8 or
-                            VertexAttributeFormat.SInt16 or
-                            VertexAttributeFormat.SInt32 or
-                            VertexAttributeFormat.UInt8 or
-                            VertexAttributeFormat.UInt16 or
-                            VertexAttributeFormat.UInt32))
-                        {
-                            vertexActions.Add(use8Bones ? () => boneIndexList.AddRange(-1, -1, -1, -1, -1, -1, -1, -1) : () => boneIndexList.AddRange(-1, -1, -1, -1));
-                            break;
-                        }
-                        Func<int> readMethod = format switch
-                        {
-                            VertexAttributeFormat.SInt8 => () => vertReader.ReadSByte(),
-                            VertexAttributeFormat.SInt16 => () => vertReader.ReadInt16(),
-                            VertexAttributeFormat.SInt32 => () => vertReader.ReadInt32(),
-                            VertexAttributeFormat.UInt8 => () => vertReader.ReadByte(),
-                            VertexAttributeFormat.UInt16 => () => vertReader.ReadUInt16(),
-                            VertexAttributeFormat.UInt32 => () => (int)vertReader.ReadUInt32(), //TODO is this correct?
-                            _ => throw new ArgumentOutOfRangeException(), //should never happen
-                        };
-
-                        var maxCount = use8Bones ? 8 : 4;
-                        var toRead = Mathf.Min(maxCount, dimension);
-
-                        used = toRead * format switch
-                        {
-                            VertexAttributeFormat.SInt8 => 1,
-                            VertexAttributeFormat.SInt16 => 2,
-                            VertexAttributeFormat.SInt32 => 4,
-                            VertexAttributeFormat.UInt8 => 1,
-                            VertexAttributeFormat.UInt16 => 2,
-                            VertexAttributeFormat.UInt32 => 4,
-                            _ => throw new ArgumentOutOfRangeException()
-                        };
-                        vertexActions.Add(() => boneIndexList.AddRange(Enumerable.Range(0, toRead).Select(_ => readMethod.Invoke())));
-                        if (toRead < maxCount)
-                        {
-                            var bufferCount = maxCount - toRead;
-                            vertexActions.Add(() => boneIndexList.AddRange(Enumerable.Range(0, bufferCount).Select(_ => -1)));
-                        }
-                        break;
-                    }
-                    */
                 }
 
                 if (used > size)
