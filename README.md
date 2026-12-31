@@ -13,6 +13,8 @@ The libraries it's built with come from Resonite if its folder is in `Renderite.
 
 You can also change the dotnet executable with `--executable <path>`. Resonite args are specified after `--resoniteargs`.
 
+`python tools/tests/run.py` tests the texture formats and the parser of shader files in a few seconds, without Resonite. It needs Godot's path in the environment variable `GODOT`.
+
 ### Run Renderite.Host.dll separately
 By default Renderite.Godot handles launching Resonite for you. If you'd like to launch it independently you can use `--noautolaunch`, which will simply print out the shmprefix you have to give to Renderite.Host.dll:
 ```

@@ -1,0 +1,7 @@
+<Project>
+    <!-- The renderer's own project has the settings and libraries, only the default files (this folder) differ -->
+    <Import Project="../../Renderite.Godot.csproj" />
+    <ItemGroup>
+        <Compile Include="../../Source/**/*.cs" />
+    </ItemGroup>
+</Project>

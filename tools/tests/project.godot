@@ -1,0 +1,11 @@
+; only for tools/tests/run.py
+config_version=5
+
+[application]
+
+config/name="Tests"
+config/features=PackedStringArray("4.8", "C#")
+
+[dotnet]
+
+project/assembly_name="Tests"
