@@ -51,6 +51,7 @@ public class AssetManager
     public void FreeAll()
     {
         MeshAsset.ApplyUploads();
+        MaterialInstance.FreeUnloaded();
         foreach (var material in MaterialManager.Materials.Values) material.Cleanup();
         MaterialManager.Materials.Clear();
         foreach (var mesh in Meshes.Values) mesh.Free();
@@ -147,6 +148,12 @@ public class AssetManager
                 {
                     MaterialManager.Handle(shaderUnload);
                     PackerMemoryPool.Instance.Return(shaderUnload);
+                    break;
+                }
+            case UnloadMaterial unloadMaterial:
+                {
+                    MaterialManager.Handle(unloadMaterial);
+                    PackerMemoryPool.Instance.Return(unloadMaterial);
                     break;
                 }
             case UnloadMaterialPropertyBlock unloadMaterialPropertyBlock:

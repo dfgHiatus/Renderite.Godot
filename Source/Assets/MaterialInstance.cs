@@ -647,6 +647,7 @@ public class MaterialInstance
     public void ReleaseSky() => ReleaseCopy(null, false, ShaderVariant.Sky);
     private Rid AcquireCopy(PropertyBlock block, bool invisible, ShaderVariant particles, ProbeSet probes = null)
     {
+        if (!MaterialRid.IsValid) return new Rid(); //see Cleanup
         _ = Shader?.ColorUniforms;
         lock (_lock)
         {
@@ -790,16 +791,39 @@ public class MaterialInstance
         for (var i = 0; i < values.Length; i++) RenderingServer.MaterialSetParam(copy.Passes[i], Shader.PassUniform, values[i]);
     }
 
-    //TODO: apparently frooxengine just doesn't remove materials? uhhhhhhh?
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<MaterialInstance> Unloaded = new();
+    /// <summary>
+    /// The host doesn't need it anymore. It's freed later, because the main thread can be using it right now
+    /// </summary>
+    public void Unload() => Unloaded.Enqueue(this);
+    /// <summary>
+    /// Main thread only
+    /// </summary>
+    public static void FreeUnloaded()
+    {
+        while (Unloaded.TryDequeue(out var material)) material.Cleanup();
+    }
+
+    /// <summary>
+    /// Renderers can still have this afterwards. There are no copies left for them to release, and they only get empty materials.
+    /// Main thread only
+    /// </summary>
     public void Cleanup()
     {
-        foreach (var material in _copies.SelectMany(i => i.Passes)) RenderingServer.FreeRid(material);
-        _copies.Clear();
-        lock (_particleShaders)
-            _particleShaders.TryRemove(ShaderVariant.Sky, out _); //see ReleaseSky
-        //_paramCache.Clear();
-        foreach (var entry in _textureCache.Values)
-            if (entry is not null) entry.FlagsChanged -= EntryOnFlagsChanged;
-        _textureCache.Clear();
+        SkyboxManager.Remove(this);
+        SplatMarks.Unregister(this);
+        UsingProbes.TryRemove(this, out _);
+        ReleaseTextures();
+        Mask = default; //without its material, a restored mask would be visible
+        lock (_lock)
+        {
+            foreach (var copy in _copies)
+            {
+                if (copy.Block is not null) copy.Block.Changed -= OnBlockChanged;
+                foreach (var material in copy.Passes) RenderingServer.FreeRid(material);
+            }
+            _copies.Clear();
+            MaterialRid = new Rid();
+        }
     }
 }

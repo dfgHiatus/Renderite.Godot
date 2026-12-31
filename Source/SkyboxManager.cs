@@ -38,8 +38,21 @@ public static class SkyboxManager
         _acquired = null;
     }
 
+    /// <summary>
+    /// Has to be called before a material is freed
+    /// </summary>
+    public static void Remove(MaterialInstance material)
+    {
+        if (!_initialized || _acquired != material && _currentMaterial != material.MaterialRid) return;
+        RenderingServer.SkySetMaterial(_sky, _defaultMaterial);
+        _currentMaterial = _defaultMaterial;
+        _acquired = null;
+    }
+
     public static void Apply(int materialAssetId)
     {
+        //the renderers have their new materials by now, and the sky gets its new one below
+        MaterialInstance.FreeUnloaded();
         if (!Initialize()) return;
 
         var material = _defaultMaterial;
