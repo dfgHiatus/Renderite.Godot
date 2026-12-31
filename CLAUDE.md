@@ -51,7 +51,7 @@ An alternative Resonite renderer built on Godot 4.7 (C#). The Godot app *is* the
 
 ## Building
 
-- Don't build or run the project — the user builds and verifies in the Godot editor. Note when a change needs to be tested in-editor. There are no automated tests.
+- Don't build or run the project — the user builds and verifies in the Godot editor. Note when a change needs to be tested in-editor. The only automated tests are `python tools/tests/run.py`: texture formats (`ImageHelpers`, `EnumHelpers`) and the shader file parser (`UnityBundle`, `Lzma`, `ShaderIdentity`). They take a few seconds, don't need Resonite, and find Godot through the environment variable `GODOT` or gdvm. Run them after changing any of those.
 - `Godot.NET.Sdk/4.7.x`, `net10.0`, `LangVersion=preview`, `AllowUnsafeBlocks=true`. README's "Godot 4.5" is stale.
 - No NuGet: all references (Renderite.Shared, Elements.Data, Enums.NET, YellowDogMan.Cloudtoid.Interprocess, Logging.Abstractions) are `HintPath`s into `$(RenderitePath)Renderite.Renderer_Data/Managed/`, resolved from a gitignored `./Renderite/` folder or hardcoded Steam install paths in the csproj. Types like `RendererCommand`, `FrameSubmitData`, `ShaderUpload` come from those proprietary DLLs, not this repo.
 - Launch flags (parsed with loose `Contains` in `RendererManager._Ready`): `--resonitepath <dir>`, `--executable <dotnet>`, `--noautolaunch` (prints shmprefix to start the host manually), `--resoniteargs ...` (rest passed to host).
