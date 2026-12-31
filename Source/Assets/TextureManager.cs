@@ -61,15 +61,22 @@ public class TextureEntry
 
     public bool Instantiated;
 
+    /// <summary>
+    /// How many pictures have been shown
+    /// </summary>
     public int Uploads;
     /// <summary>
-    /// Uploads with less data than the full size level needs
+    /// Uploads with less data than their levels need
     /// </summary>
     public int IncompleteUploads;
     /// <summary>
-    /// The faces of the levels of a cubemap that have been sent, until all of them are there
+    /// The levels that have been sent so far, for each face, until the largest one is there. Has space for all of them, in godot's order
     /// </summary>
-    public readonly Dictionary<int, byte[][]> CubemapLevels = [];
+    public byte[][] Levels;
+    /// <summary>
+    /// The largest one in <see cref="Levels"/>
+    /// </summary>
+    public int LargestLevel;
 }
 public class TextureManager
 {
@@ -156,16 +163,7 @@ public class TextureManager
         var instanceChanged = false;
         try
         {
-            var entry = GetOrCreate(command.assetId);
-            entry.Width = command.width;
-            entry.Height = command.height;
-            entry.MipmapCount = command.mipmapCount;
-            entry.Format = command.format;
-            entry.Flags = (entry.Flags & ~TextureFlags.Profile) | EnumHelpers.Convert(command.format, command.profile);
-            entry.InvokeFlagsChanged();
-            instanceChanged = entry.Instantiated;
-            entry.Instantiated = true;
-            //TODO: this should clear the image
+            instanceChanged = SetFormat(GetOrCreate(command.assetId), command.width, command.height, 1, command.mipmapCount, command.format, command.profile);
         }
         finally
         {
@@ -202,29 +200,12 @@ public class TextureManager
         try
         {
             var entry = GetOrCreate(command.assetId);
-            //TODO: is this data somehow mangled for unity, and we need to somehow unmangle it
-            var size = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, entry.Format.ToGodotAll(), out _, 0);
-            var slice = SharedMemoryAccessor.Instance.AccessSlice(command.data);
-            Image image;
-            entry.Uploads++;
-            if (slice.RawData.Length >= size)
+            var images = ReadLevels(entry, SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData, command.assetId, command.startMipLevel, command.mipMapSizes, [command.mipStarts]);
+            if (images is not null)
             {
-                var data = slice.RawData[..size];
-                image = ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data);
-                //if (true) image.SavePng($"user://testImage{command.assetId}.{entry.Width}x{entry.Height}.{entry.Format}.png");
+                Replace(entry, SafeCalls.CreateTexture(images[0]));
+                entry.Uploads++;
             }
-            else
-            {
-                entry.IncompleteUploads++;
-                //TODO: figure out why invalid data is being sent
-                //is frooxengine sending smaller mipmaps?
-                //GD.Print($"Format: {entry.Format} Size: {entry.Width}x{entry.Height} Expected: {size} Actual: {slice.RawData.Length}");
-                image = Image.CreateEmpty(entry.Width, entry.Height, false, Image.Format.Dxt1);
-            }
-
-            var tempRid = SafeCalls.CreateTexture(image);
-            RenderingServer.TextureReplace(entry.Rid, tempRid);
-            RenderingServer.FreeRid(tempRid);
         }
         finally
         {
@@ -275,6 +256,7 @@ public class TextureManager
         entry.Depth = depth;
         entry.MipmapCount = mipmapCount;
         entry.Format = format;
+        entry.Levels = null;
         entry.Flags = (entry.Flags & ~TextureFlags.Profile) | EnumHelpers.Convert(format, profile);
         entry.InvokeFlagsChanged();
 
@@ -283,13 +265,71 @@ public class TextureManager
         return instanceChanged;
     }
 
+    /// <summary>
+    /// The host sends the smaller levels of large textures first, and each larger one separately. This collects them and returns the picture
+    /// of each face once the largest level is there. Godot needs all levels or none, so if some are missing it's only the largest one
+    /// </summary>
+    private static Image[] ReadLevels(TextureEntry entry, ReadOnlySpan<byte> data, int assetId, int startLevel, List<RenderVector2i> sizes, List<List<int>> starts)
+    {
+        var format = entry.Format.ToGodotAll();
+        var block = ImageHelpers.GetFormatBlockSize(format);
+        var count = System.Numerics.BitOperations.Log2((uint)Mathf.Max(entry.Width, entry.Height)) + 1;
+        var end = startLevel + sizes.Count;
+        //levels are only added to the ones right below them, otherwise they'd be mixed with those of an older picture
+        if (end == count)
+        {
+            var total = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, format, out _, -1);
+            entry.Levels = starts.Select(_ => GC.AllocateUninitializedArray<byte>(total)).ToArray();
+        }
+        else if (end != entry.LargestLevel) entry.Levels = null;
+        entry.LargestLevel = startLevel;
+
+        var offset = startLevel == 0 ? 0 : ImageHelpers.GetDstImageSize(entry.Width, entry.Height, format, out _, startLevel - 1);
+        for (var i = 0; i < sizes.Count; i++)
+        {
+            var width = Mathf.Max(entry.Width >> (startLevel + i), 1);
+            var height = Mathf.Max(entry.Height >> (startLevel + i), 1);
+            var size = ImageHelpers.GetDstImageSize(width, height, format, out _, 0);
+            if (MathHelper.AlignSize(sizes[i].x, block) != MathHelper.AlignSize(width, block) ||
+                MathHelper.AlignSize(sizes[i].y, block) != MathHelper.AlignSize(height, block)) entry.Levels = null;
+            for (var face = 0; face < starts.Count; face++)
+            {
+                //the starts are in pixels
+                var start = MathHelper.PixelsToBytes(starts[face][i], entry.Format);
+                if (start < 0 || start > data.Length - size)
+                {
+                    GD.PushWarning($"Texture {assetId} has too little data (level {startLevel + i}, {entry.Width}x{entry.Height} {entry.Format}, {data.Length} bytes)");
+                    entry.IncompleteUploads++;
+                    entry.Levels = null;
+                    if (startLevel + i == 0) return null;
+                    break;
+                }
+                if (entry.Levels is not null) data.Slice(start, size).CopyTo(entry.Levels[face].AsSpan(offset));
+            }
+            //only the largest level is used then
+            if (entry.Levels is null) break;
+            offset += size;
+        }
+        if (startLevel != 0) return null;
+
+        var images = new Image[starts.Count];
+        var largest = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, format, out _, 0);
+        for (var face = 0; face < images.Length; face++)
+        {
+            images[face] = entry.Levels is not null
+                ? ImageHelpers.Create(entry.Width, entry.Height, count > 1, entry.Format, entry.Levels[face])
+                : ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data.Slice(MathHelper.PixelsToBytes(starts[face][0], entry.Format), largest));
+        }
+        entry.Levels = null;
+        return images;
+    }
+
     public void Handle(SetCubemapFormat command)
     {
         var instanceChanged = false;
         try
         {
             instanceChanged = SetFormat(GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry), command.size, command.size, 6, command.mipmapCount, command.format, command.profile);
-            Cubemaps[command.assetId].CubemapLevels.Clear();
         }
         finally
         {
@@ -316,16 +356,10 @@ public class TextureManager
             var entry = GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry);
             if (entry.Format.Supported())
             {
-                ReadCubemapLevels(entry, SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData, command);
-                if (entry.CubemapLevels.TryGetValue(0, out var largest))
+                var images = ReadLevels(entry, SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData, command.assetId, command.startMipLevel, command.mipMapSizes, command.mipStarts);
+                if (images is not null)
                 {
-                    //godot needs all of them or none. reflection probes use them for rough surfaces
-                    var count = System.Numerics.BitOperations.Log2((uint)entry.Width) + 1;
-                    var levels = Enumerable.Range(0, count).Select(i => entry.CubemapLevels.GetValueOrDefault(i)).ToArray();
-                    if (levels.Contains(null)) levels = [largest];
-                    else entry.CubemapLevels.Clear();
-                    Replace(entry, CreateCubemap(Enumerable.Range(0, 6).Select(face =>
-                        ImageHelpers.Create(entry.Width, entry.Height, levels.Length > 1, entry.Format, levels.SelectMany(i => i[face]).ToArray())).ToList()));
+                    Replace(entry, CreateCubemap(images));
                     entry.Uploads++;
                 }
             }
@@ -333,28 +367,6 @@ public class TextureManager
         finally
         {
             SendCubemapResult(command.assetId, TextureUpdateResultType.DataUpload);
-        }
-    }
-    //the host sends the smaller levels of large cubemaps first, and each larger one separately
-    private static void ReadCubemapLevels(TextureEntry entry, ReadOnlySpan<byte> data, SetCubemapData command)
-    {
-        for (var i = 0; i < command.mipStarts[0].Count; i++)
-        {
-            var level = command.startMipLevel + i;
-            var size = ImageHelpers.GetDstImageSize(Mathf.Max(entry.Width >> level, 1), Mathf.Max(entry.Height >> level, 1), entry.Format.ToGodotAll(), out _, 0);
-            var faces = new byte[6][];
-            for (var face = 0; face < 6; face++)
-            {
-                //the starts are in pixels
-                var start = MathHelper.PixelsToBytes(command.mipStarts[face][i], entry.Format);
-                if (start + size > data.Length)
-                {
-                    GD.PushWarning($"Cubemap {command.assetId} has too little data (level {level}, {entry.Width} {entry.Format}, {data.Length} bytes)");
-                    return;
-                }
-                faces[face] = data.Slice(start, size).ToArray();
-            }
-            entry.CubemapLevels[level] = faces;
         }
     }
     public void Handle(UnloadCubemap command) => Unload(Cubemaps, command.assetId);
