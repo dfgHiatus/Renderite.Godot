@@ -343,6 +343,8 @@ public partial class RendererManager : Node
 
         Try(() =>
         {
+            //the renderers have their new materials by now, and the sky gets its new one below
+            MaterialInstance.FreeUnloaded();
             if (activeRenderSpace is not null)
             {
                 if (activeOverlayRenderSpace is not null)
