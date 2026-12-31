@@ -41,6 +41,7 @@ public partial class RendererManager : Node
 
     public int LastFrameIndex { get; private set; } = -1;
     private volatile FrameSubmitData _frameData;
+    private readonly AutoResetEvent _frameReceived = new(false);
 
     public override void _Ready()
     {
@@ -112,7 +113,7 @@ public partial class RendererManager : Node
         {
             ResoniteInstall.Check(path);
             var (executable, hostArgs) = ResoniteInstall.GetHostCommand(path, dotnetExecutable);
-            _bootstrapper.LaunchResonite(path, executable, hostArgs, ResoniteInstall.AddModLoader(path, resoniteArgs).Join(" "));
+            _bootstrapper.LaunchResonite(path, executable, hostArgs, ResoniteInstall.AddModLoader(path, resoniteArgs));
         }
         if (resonitePath is not null) Launch(resonitePath);
         else
@@ -218,7 +219,9 @@ public partial class RendererManager : Node
         {
             if (_bootstrapper.ResoniteQuit)
                 return;
-        } // Maybe don't tight loop here?
+            //it can still be set from an earlier frame, then this only checks once more
+            _frameReceived.WaitOne(100);
+        }
 
         //cleared first: if applying it fails it must not be applied again, removals are by index and would hit other objects then
         var frameData = _frameData;
@@ -267,24 +270,49 @@ public partial class RendererManager : Node
         lock (_renderedProbes) _renderedProbes.Add(result);
     }
 
+    private readonly HashSet<string> _frameErrors = [];
+    private void PushFrameError(string error)
+    {
+        if (_frameErrors.Add(error)) GD.PushError(error); //the same one can happen every frame
+    }
+    /// <summary>
+    /// For parts of a frame: the host only sends changes, and waits forever for some answers, so the others still have to run if one fails
+    /// </summary>
+    private void Try(Action part)
+    {
+        try
+        {
+            part();
+        }
+        catch (Exception ex)
+        {
+            PushFrameError($"Can't apply a part of the frame: {ex}");
+        }
+    }
+
     private void HandleFrameUpdate(FrameSubmitData submitData)
     {
         LastFrameIndex = submitData.frameIndex;
-        MeshAsset.ApplyUploads();
-        AssetManager.RenderBuffers.ApplyUploads();
-        GaussianSplatAsset.FreeReplaced();
-        MeshInstance.RefreshChanged();
+        Try(() =>
+        {
+            MeshAsset.ApplyUploads();
+            AssetManager.RenderBuffers.ApplyUploads();
+            GaussianSplatAsset.FreeReplaced();
+            MeshInstance.RefreshChanged();
+        });
 
         foreach (var id in Spaces.Keys)
         {
             if (submitData.renderSpaces.Any(s => s.id == id))
                 continue;
 
-            var spaceToRemove = Spaces[id];
-            spaceToRemove.Visible = false;
-            spaceToRemove.Cleanup();
-            spaceToRemove.QueueFree();
-            Spaces.Remove(id);
+            Spaces.Remove(id, out var spaceToRemove);
+            Try(() =>
+            {
+                spaceToRemove.Visible = false;
+                spaceToRemove.Cleanup();
+                spaceToRemove.QueueFree();
+            });
         }
 
         RenderSpace activeRenderSpace = null;
@@ -301,48 +329,59 @@ public partial class RendererManager : Node
                 Spaces.Add(spaceData.id, renderSpace);
             }
 
-            renderSpace.HandleUpdate(spaceData);
+            Try(() => renderSpace.HandleUpdate(spaceData));
             if (renderSpace.IsActive && !renderSpace.IsOverlay)
-                activeRenderSpace = activeRenderSpace == null
-                    ? renderSpace
-                    : throw new Exception("Multiple spaces are set to active");
+            {
+                if (activeRenderSpace is null) activeRenderSpace = renderSpace;
+                else PushFrameError("Multiple spaces are set to active");
+            }
             if (renderSpace.IsActive && renderSpace.IsOverlay)
             {
                 activeOverlayRenderSpace = renderSpace;
             }
         }
 
-        if (activeRenderSpace is not null)
+        Try(() =>
         {
-            if (activeOverlayRenderSpace is not null)
-                activeOverlayRenderSpace.UpdateOverlayPositioning(HeadOutputManager.Instance.GetRootTransform(activeRenderSpace, submitData.vrActive));
-            HeadOutputManager.Instance.Handle(submitData, activeRenderSpace);
-            SkyboxManager.Apply(activeRenderSpace.SkyboxMaterialId);
-            GlobalLighting.Apply(activeRenderSpace);
-        }
-        //like in unity there's no overlay layer in VR
-        var overlayTransform = HeadOutputManager.Instance.OverlayTransform;
-        foreach (var space in Spaces.Values) space.UpdateOverlayLayers(overlayTransform, !submitData.vrActive);
+            //the renderers have their new materials by now, and the sky gets its new one below
+            MaterialInstance.FreeUnloaded();
+            if (activeRenderSpace is not null)
+            {
+                if (activeOverlayRenderSpace is not null)
+                    activeOverlayRenderSpace.UpdateOverlayPositioning(HeadOutputManager.Instance.GetRootTransform(activeRenderSpace, submitData.vrActive));
+                HeadOutputManager.Instance.Handle(submitData, activeRenderSpace);
+                SkyboxManager.Apply(activeRenderSpace.SkyboxMaterialId);
+                GlobalLighting.Apply(activeRenderSpace);
+            }
+            //like in unity there's no overlay layer in VR
+            var overlayTransform = HeadOutputManager.Instance.OverlayTransform;
+            foreach (var space in Spaces.Values) space.UpdateOverlayLayers(overlayTransform, !submitData.vrActive);
 
-        RenderQuality.Update(Spaces.Values);
-        ReflectionProbes.Update(Spaces.Values);
-        ReflectionProbeInstance.FreeUnused();
-        ProbeRenderer.Update();
-        CameraPortalInstance.UpdateAll(Spaces.Values, HeadOutputManager.Instance);
-        CameraTasks.Start(submitData.renderTasks, Spaces);
-        TextureReadbacks.Start(submitData.readbackTasks);
-        BlitToDisplayInstance.UpdateAll();
-        PostProcessing.UpdateMain(HeadOutputManager.Instance.Camera, Spaces.Values, HeadOutputManager.Instance.IsVRActive);
-        FilterBackdrop.Update(Spaces.Values);
-        ViewOverrides.Update();
-        MeshInstance.RestoreMasks();
-        DeformedMesh.UpdateAll();
+            RenderQuality.Update(Spaces.Values);
+            ReflectionProbes.Update(Spaces.Values);
+            ReflectionProbeInstance.FreeUnused();
+        });
+        //the host waits for probes, pictures and readbacks
+        Try(ProbeRenderer.Update);
+        Try(() => CameraPortalInstance.UpdateAll(Spaces.Values, HeadOutputManager.Instance));
+        Try(() => CameraTasks.Start(submitData.renderTasks, Spaces));
+        Try(() => TextureReadbacks.Start(submitData.readbackTasks));
+        Try(() =>
+        {
+            BlitToDisplayInstance.UpdateAll();
+            PostProcessing.UpdateMain(HeadOutputManager.Instance.Camera, Spaces.Values, HeadOutputManager.Instance.IsVRActive);
+            FilterBackdrop.Update(Spaces.Values);
+            ViewOverrides.Update();
+            MeshInstance.RestoreMasks();
+            DeformedMesh.UpdateAll();
+        });
 
         if (submitData.outputState is not null)
-        {
-            HeadOutputManager.Instance.Handle(submitData.outputState, (float)GetProcessDeltaTime());
-            InputManager.Instance.Handle(submitData.outputState);
-        }
+            Try(() =>
+            {
+                HeadOutputManager.Instance.Handle(submitData.outputState, (float)GetProcessDeltaTime());
+                InputManager.Instance.Handle(submitData.outputState);
+            });
     }
 
     /// <summary>
@@ -393,6 +432,7 @@ public partial class RendererManager : Node
 
             GD.Print($"Shared memory prefix: {_initData.sharedMemoryPrefix}");
             GD.Print($"Main process PID: {_initData.mainProcessId}");
+            _bootstrapper.WatchHost(_initData.mainProcessId);
             GD.Print($"Debug frame pacing: {_initData.debugFramePacing}");
             GD.Print($"Output device: {_initData.outputDevice}");
 
@@ -428,6 +468,7 @@ public partial class RendererManager : Node
                     break;
                 case FrameSubmitData submitData:
                     _frameData = submitData;
+                    _frameReceived.Set();
                     break;
                 case FreeSharedMemoryView freeSharedMemoryView:
                     SharedMemory.ReleaseView(freeSharedMemoryView.bufferId);

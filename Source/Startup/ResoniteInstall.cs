@@ -153,36 +153,36 @@ public static class ResoniteInstall
     /// <summary>
     /// How to run the host: the program, and what comes before the arguments for Resonite
     /// </summary>
-    public static (string executable, string arguments) GetHostCommand(string resonite, string executable)
+    public static (string executable, string[] arguments) GetHostCommand(string resonite, string executable)
     {
         var host = Path.Combine(resonite, HostName);
         if (OperatingSystem.IsWindows())
         {
             var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
-            return (executable ?? (File.Exists(installed) ? installed : "dotnet"), $"\"{host}\"");
+            return (executable ?? (File.Exists(installed) ? installed : "dotnet"), [host]);
         }
         //Resonite downloads its own .NET when it's started normally
         var own = Path.Combine(resonite, "dotnet-runtime", "dotnet");
-        return (executable ?? (File.Exists(own) ? own : "dotnet"), $"exec {GetRuntimeConfig(resonite)}\"{host}\"");
+        return (executable ?? (File.Exists(own) ? own : "dotnet"), ["exec", ..GetRuntimeConfig(resonite), host]);
     }
     /// <summary>
     /// The host asks for windows' desktop runtime. Resonite's own start removes that on linux, but every update brings it back, so use a copy
     /// </summary>
-    private static string GetRuntimeConfig(string resonite)
+    private static string[] GetRuntimeConfig(string resonite)
     {
         try
         {
             var config = JsonNode.Parse(File.ReadAllText(Path.Combine(resonite, "Renderite.Host.runtimeconfig.json")));
-            if (config?["runtimeOptions"]?["frameworks"] is not JsonArray frameworks) return "";
+            if (config?["runtimeOptions"]?["frameworks"] is not JsonArray frameworks) return [];
             foreach (var framework in frameworks.Where(i => (string)i?["name"] == "Microsoft.WindowsDesktop.App").ToList()) frameworks.Remove(framework);
             var copy = ProjectSettings.GlobalizePath("user://Renderite.Host.runtimeconfig.json");
             File.WriteAllText(copy, config.ToJsonString());
-            return $"--runtimeconfig \"{copy}\" ";
+            return ["--runtimeconfig", copy];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             GD.PushWarning($"Can't change the host's runtime config: {e.Message}");
-            return "";
+            return [];
         }
     }
 

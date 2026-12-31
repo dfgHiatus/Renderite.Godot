@@ -51,8 +51,6 @@ public static class SkyboxManager
 
     public static void Apply(int materialAssetId)
     {
-        //the renderers have their new materials by now, and the sky gets its new one below
-        MaterialInstance.FreeUnloaded();
         if (!Initialize()) return;
 
         var material = _defaultMaterial;
