@@ -90,6 +90,28 @@ public class Bootstrapper
         _resoniteProcess.BeginErrorReadLine();
     }
 
+    /// <summary>
+    /// Notices when the host quits, if it was started separately. Call this while it's surely running, its id can belong to another process later
+    /// </summary>
+    public void WatchHost(int processId)
+    {
+        if (_resoniteProcess is not null) return;
+        try
+        {
+            _resoniteProcess = Process.GetProcessById(processId);
+            _resoniteProcess.Exited += (sender, e) =>
+            {
+                ResoniteQuit = true;
+                WhileRunning(() => _onExit?.Invoke());
+            };
+            _resoniteProcess.EnableRaisingEvents = true;
+        }
+        catch (Exception e) //it runs as another user, for example
+        {
+            GD.PushWarning($"Can't watch the Resonite process, this program has to be ended by hand if it crashes: {e.Message}");
+        }
+    }
+
     private readonly object _lock = new();
     private volatile bool _stopped;
     /// <summary>

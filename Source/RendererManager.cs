@@ -41,6 +41,7 @@ public partial class RendererManager : Node
 
     public int LastFrameIndex { get; private set; } = -1;
     private volatile FrameSubmitData _frameData;
+    private readonly AutoResetEvent _frameReceived = new(false);
 
     public override void _Ready()
     {
@@ -218,7 +219,9 @@ public partial class RendererManager : Node
         {
             if (_bootstrapper.ResoniteQuit)
                 return;
-        } // Maybe don't tight loop here?
+            //it can still be set from an earlier frame, then this only checks once more
+            _frameReceived.WaitOne(100);
+        }
 
         //cleared first: if applying it fails it must not be applied again, removals are by index and would hit other objects then
         var frameData = _frameData;
@@ -393,6 +396,7 @@ public partial class RendererManager : Node
 
             GD.Print($"Shared memory prefix: {_initData.sharedMemoryPrefix}");
             GD.Print($"Main process PID: {_initData.mainProcessId}");
+            _bootstrapper.WatchHost(_initData.mainProcessId);
             GD.Print($"Debug frame pacing: {_initData.debugFramePacing}");
             GD.Print($"Output device: {_initData.outputDevice}");
 
@@ -428,6 +432,7 @@ public partial class RendererManager : Node
                     break;
                 case FrameSubmitData submitData:
                     _frameData = submitData;
+                    _frameReceived.Set();
                     break;
                 case FreeSharedMemoryView freeSharedMemoryView:
                     SharedMemory.ReleaseView(freeSharedMemoryView.bufferId);
