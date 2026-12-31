@@ -92,13 +92,20 @@ public class TextureManager
     }
     public RenderTextureEntry GetRenderTexture(int id) => _renderTextures.GetOrAdd(id, _ => new Lazy<RenderTextureEntry>(() => new RenderTextureEntry())).Value;
 
+    //the host waits for the answers to these, also if something fails
     public void Handle(SetRenderTextureFormat command)
     {
-        var entry = GetRenderTexture(command.assetId);
-        entry.SetSize(command.size.x, command.size.y);
-        entry.Flags = EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV) | TextureFlags.FlipV | (entry.Flags & (TextureFlags.FlipU | TextureFlags.RightEye));
-        entry.InvokeFlagsChanged();
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(new RenderTextureResult { assetId = command.assetId, instanceChanged = true });
+        try
+        {
+            var entry = GetRenderTexture(command.assetId);
+            entry.SetSize(command.size.x, command.size.y);
+            entry.Flags = EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV) | TextureFlags.FlipV | (entry.Flags & (TextureFlags.FlipU | TextureFlags.RightEye));
+            entry.InvokeFlagsChanged();
+        }
+        finally
+        {
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(new RenderTextureResult { assetId = command.assetId, instanceChanged = true });
+        }
     }
     public void Handle(UnloadRenderTexture command)
     {
@@ -146,72 +153,89 @@ public class TextureManager
     }
     public void Handle(SetTexture2DFormat command)
     {
-        var entry = GetOrCreate(command.assetId);
-        entry.Width = command.width;
-        entry.Height = command.height;
-        entry.MipmapCount = command.mipmapCount;
-        entry.Format = command.format;
-        entry.Flags = (entry.Flags & ~TextureFlags.Profile) | EnumHelpers.Convert(command.format, command.profile);
-        entry.InvokeFlagsChanged();
-        //TODO: this should clear the image
-        
-        var result = new SetTexture2DResult
+        var instanceChanged = false;
+        try
         {
-            assetId = command.assetId,
-            type = TextureUpdateResultType.FormatSet,
-            instanceChanged = entry.Instantiated,
-        };
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
-        entry.Instantiated = true;
+            var entry = GetOrCreate(command.assetId);
+            entry.Width = command.width;
+            entry.Height = command.height;
+            entry.MipmapCount = command.mipmapCount;
+            entry.Format = command.format;
+            entry.Flags = (entry.Flags & ~TextureFlags.Profile) | EnumHelpers.Convert(command.format, command.profile);
+            entry.InvokeFlagsChanged();
+            instanceChanged = entry.Instantiated;
+            entry.Instantiated = true;
+            //TODO: this should clear the image
+        }
+        finally
+        {
+            var result = new SetTexture2DResult
+            {
+                assetId = command.assetId,
+                type = TextureUpdateResultType.FormatSet,
+                instanceChanged = instanceChanged,
+            };
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
+        }
     }
     public void Handle(SetTexture2DProperties command)
     {
-        var entry = GetOrCreate(command.assetId);
-        entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV);
-        entry.InvokeFlagsChanged();
-        
-        var result = new SetTexture2DResult
+        try
         {
-            assetId = command.assetId,
-            type = TextureUpdateResultType.PropertiesSet,
-            instanceChanged = false,
-        };
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
+            var entry = GetOrCreate(command.assetId);
+            entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV);
+            entry.InvokeFlagsChanged();
+        }
+        finally
+        {
+            var result = new SetTexture2DResult
+            {
+                assetId = command.assetId,
+                type = TextureUpdateResultType.PropertiesSet,
+                instanceChanged = false,
+            };
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
+        }
     }
     public void Handle(SetTexture2DData command)
     {
-        var entry = GetOrCreate(command.assetId);
-        //TODO: is this data somehow mangled for unity, and we need to somehow unmangle it
-        var size = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, entry.Format.ToGodotAll(), out _, 0);
-        var slice = SharedMemoryAccessor.Instance.AccessSlice(command.data);
-        Image image;
-        entry.Uploads++;
-        if (slice.RawData.Length >= size)
+        try
         {
-            var data = slice.RawData[..size];
-            image = ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data);
-            //if (true) image.SavePng($"user://testImage{command.assetId}.{entry.Width}x{entry.Height}.{entry.Format}.png");
+            var entry = GetOrCreate(command.assetId);
+            //TODO: is this data somehow mangled for unity, and we need to somehow unmangle it
+            var size = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, entry.Format.ToGodotAll(), out _, 0);
+            var slice = SharedMemoryAccessor.Instance.AccessSlice(command.data);
+            Image image;
+            entry.Uploads++;
+            if (slice.RawData.Length >= size)
+            {
+                var data = slice.RawData[..size];
+                image = ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data);
+                //if (true) image.SavePng($"user://testImage{command.assetId}.{entry.Width}x{entry.Height}.{entry.Format}.png");
+            }
+            else
+            {
+                entry.IncompleteUploads++;
+                //TODO: figure out why invalid data is being sent
+                //is frooxengine sending smaller mipmaps?
+                //GD.Print($"Format: {entry.Format} Size: {entry.Width}x{entry.Height} Expected: {size} Actual: {slice.RawData.Length}");
+                image = Image.CreateEmpty(entry.Width, entry.Height, false, Image.Format.Dxt1);
+            }
+
+            var tempRid = SafeCalls.CreateTexture(image);
+            RenderingServer.TextureReplace(entry.Rid, tempRid);
+            RenderingServer.FreeRid(tempRid);
         }
-        else
+        finally
         {
-            entry.IncompleteUploads++;
-            //TODO: figure out why invalid data is being sent
-            //is frooxengine sending smaller mipmaps?
-            //GD.Print($"Format: {entry.Format} Size: {entry.Width}x{entry.Height} Expected: {size} Actual: {slice.RawData.Length}");
-            image = Image.CreateEmpty(entry.Width, entry.Height, false, Image.Format.Dxt1);
+            var result = new SetTexture2DResult
+            {
+                assetId = command.assetId,
+                type = TextureUpdateResultType.DataUpload,
+                instanceChanged = false,
+            };
+            RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
         }
-        
-        var tempRid = SafeCalls.CreateTexture(image);
-        RenderingServer.TextureReplace(entry.Rid, tempRid);
-        RenderingServer.FreeRid(tempRid);
-        
-        var result = new SetTexture2DResult
-        {
-            assetId = command.assetId,
-            type = TextureUpdateResultType.DataUpload,
-            instanceChanged = false,
-        };
-        RendererManager.Instance.BackgroundMessagingManager.SendCommand(result);
     }
     public void Handle(UnloadTexture2D command)
     {
@@ -261,36 +285,55 @@ public class TextureManager
 
     public void Handle(SetCubemapFormat command)
     {
-        var instanceChanged = SetFormat(GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry), command.size, command.size, 6, command.mipmapCount, command.format, command.profile);
-        Cubemaps[command.assetId].CubemapLevels.Clear();
-        SendCubemapResult(command.assetId, TextureUpdateResultType.FormatSet, instanceChanged);
+        var instanceChanged = false;
+        try
+        {
+            instanceChanged = SetFormat(GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry), command.size, command.size, 6, command.mipmapCount, command.format, command.profile);
+            Cubemaps[command.assetId].CubemapLevels.Clear();
+        }
+        finally
+        {
+            SendCubemapResult(command.assetId, TextureUpdateResultType.FormatSet, instanceChanged);
+        }
     }
     public void Handle(SetCubemapProperties command)
     {
-        var entry = GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry);
-        entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, TextureWrapMode.Clamp, TextureWrapMode.Clamp);
-        entry.InvokeFlagsChanged();
-        SendCubemapResult(command.assetId, TextureUpdateResultType.PropertiesSet);
+        try
+        {
+            var entry = GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry);
+            entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, TextureWrapMode.Clamp, TextureWrapMode.Clamp);
+            entry.InvokeFlagsChanged();
+        }
+        finally
+        {
+            SendCubemapResult(command.assetId, TextureUpdateResultType.PropertiesSet);
+        }
     }
     public void Handle(SetCubemapData command)
     {
-        var entry = GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry);
-        if (entry.Format.Supported())
+        try
         {
-            ReadCubemapLevels(entry, SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData, command);
-            if (entry.CubemapLevels.TryGetValue(0, out var largest))
+            var entry = GetOrCreate(Cubemaps, command.assetId, CreateCubemapEntry);
+            if (entry.Format.Supported())
             {
-                //godot needs all of them or none. reflection probes use them for rough surfaces
-                var count = System.Numerics.BitOperations.Log2((uint)entry.Width) + 1;
-                var levels = Enumerable.Range(0, count).Select(i => entry.CubemapLevels.GetValueOrDefault(i)).ToArray();
-                if (levels.Contains(null)) levels = [largest];
-                else entry.CubemapLevels.Clear();
-                Replace(entry, CreateCubemap(Enumerable.Range(0, 6).Select(face =>
-                    ImageHelpers.Create(entry.Width, entry.Height, levels.Length > 1, entry.Format, levels.SelectMany(i => i[face]).ToArray())).ToList()));
-                entry.Uploads++;
+                ReadCubemapLevels(entry, SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData, command);
+                if (entry.CubemapLevels.TryGetValue(0, out var largest))
+                {
+                    //godot needs all of them or none. reflection probes use them for rough surfaces
+                    var count = System.Numerics.BitOperations.Log2((uint)entry.Width) + 1;
+                    var levels = Enumerable.Range(0, count).Select(i => entry.CubemapLevels.GetValueOrDefault(i)).ToArray();
+                    if (levels.Contains(null)) levels = [largest];
+                    else entry.CubemapLevels.Clear();
+                    Replace(entry, CreateCubemap(Enumerable.Range(0, 6).Select(face =>
+                        ImageHelpers.Create(entry.Width, entry.Height, levels.Length > 1, entry.Format, levels.SelectMany(i => i[face]).ToArray())).ToList()));
+                    entry.Uploads++;
+                }
             }
         }
-        SendCubemapResult(command.assetId, TextureUpdateResultType.DataUpload);
+        finally
+        {
+            SendCubemapResult(command.assetId, TextureUpdateResultType.DataUpload);
+        }
     }
     //the host sends the smaller levels of large cubemaps first, and each larger one separately
     private static void ReadCubemapLevels(TextureEntry entry, ReadOnlySpan<byte> data, SetCubemapData command)
@@ -320,32 +363,51 @@ public class TextureManager
 
     public void Handle(SetTexture3DFormat command)
     {
-        var instanceChanged = SetFormat(GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry), command.width, command.height, command.depth, command.mipmapCount, command.format, command.profile);
-        SendTexture3DResult(command.assetId, TextureUpdateResultType.FormatSet, instanceChanged);
+        var instanceChanged = false;
+        try
+        {
+            instanceChanged = SetFormat(GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry), command.width, command.height, command.depth, command.mipmapCount, command.format, command.profile);
+        }
+        finally
+        {
+            SendTexture3DResult(command.assetId, TextureUpdateResultType.FormatSet, instanceChanged);
+        }
     }
     public void Handle(SetTexture3DProperties command)
     {
-        var entry = GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry);
-        entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV);
-        entry.InvokeFlagsChanged();
-        SendTexture3DResult(command.assetId, TextureUpdateResultType.PropertiesSet);
+        try
+        {
+            var entry = GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry);
+            entry.Flags = (entry.Flags & TextureFlags.Profile) | EnumHelpers.Convert(command.filterMode, command.wrapU, command.wrapV);
+            entry.InvokeFlagsChanged();
+        }
+        finally
+        {
+            SendTexture3DResult(command.assetId, TextureUpdateResultType.PropertiesSet);
+        }
     }
     public void Handle(SetTexture3DData command)
     {
-        var entry = GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry);
-        if (entry.Format.Supported() && entry.Depth > 0)
+        try
         {
-            var data = SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData;
-            var size = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, entry.Format.ToGodotAll(), out _, 0);
-            if (data.Length >= size * entry.Depth)
+            var entry = GetOrCreate(Texture3Ds, command.assetId, CreateTexture3DEntry);
+            if (entry.Format.Supported() && entry.Depth > 0)
             {
-                var slices = new List<Image>();
-                for (var slice = 0; slice < entry.Depth; slice++) slices.Add(ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data.Slice(slice * size, size)));
-                Replace(entry, CreateTexture3D(slices));
+                var data = SharedMemoryAccessor.Instance.AccessSlice(command.data).RawData;
+                var size = ImageHelpers.GetDstImageSize(entry.Width, entry.Height, entry.Format.ToGodotAll(), out _, 0);
+                if (data.Length >= size * entry.Depth)
+                {
+                    var slices = new List<Image>();
+                    for (var slice = 0; slice < entry.Depth; slice++) slices.Add(ImageHelpers.Create(entry.Width, entry.Height, false, entry.Format, data.Slice(slice * size, size)));
+                    Replace(entry, CreateTexture3D(slices));
+                }
+                else GD.PushWarning($"3D texture {command.assetId} has too little data ({entry.Width}x{entry.Height}x{entry.Depth} {entry.Format}, {data.Length} bytes)");
             }
-            else GD.PushWarning($"3D texture {command.assetId} has too little data ({entry.Width}x{entry.Height}x{entry.Depth} {entry.Format}, {data.Length} bytes)");
         }
-        SendTexture3DResult(command.assetId, TextureUpdateResultType.DataUpload);
+        finally
+        {
+            SendTexture3DResult(command.assetId, TextureUpdateResultType.DataUpload);
+        }
     }
     public void Handle(UnloadTexture3D command) => Unload(Texture3Ds, command.assetId);
     private static void SendTexture3DResult(int assetId, TextureUpdateResultType type, bool instanceChanged = false) =>

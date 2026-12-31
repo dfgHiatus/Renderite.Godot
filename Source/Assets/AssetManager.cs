@@ -93,15 +93,20 @@ public class AssetManager
             case MeshUploadData meshUploadData:
                 {
                     var index = meshUploadData.assetId;
-                    GetMesh(index).Upload(meshUploadData);
-
-                    RendererManager.Instance.BackgroundMessagingManager.SendCommand(new MeshUploadResult
+                    try
                     {
-                        assetId = index,
-                        instanceChanged = true,
-                    });
+                        GetMesh(index).Upload(meshUploadData);
+                    }
+                    finally //the host waits for the answer
+                    {
+                        RendererManager.Instance.BackgroundMessagingManager.SendCommand(new MeshUploadResult
+                        {
+                            assetId = index,
+                            instanceChanged = true,
+                        });
 
-                    PackerMemoryPool.Instance.Return(meshUploadData);
+                        PackerMemoryPool.Instance.Return(meshUploadData);
+                    }
                     break;
                 }
             case MeshUnload meshUnload:
