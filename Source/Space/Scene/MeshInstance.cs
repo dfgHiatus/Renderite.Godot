@@ -62,10 +62,13 @@ public class MeshInstance : AssetSceneInstance
     private bool _overlay;
     private bool IsOrdered => SortingOrder != 0 || _overlay;
 
-    public void SetSortingOrder(int order, bool overlay)
+    /// <returns>Whether it changed, it only applies after UpdateMaterials then</returns>
+    public bool SetSortingOrder(int order, bool overlay)
     {
+        if (SortingOrder == order && _overlay == overlay) return false;
         SortingOrder = order;
         _overlay = overlay;
+        return true;
     }
 
     /// <summary>

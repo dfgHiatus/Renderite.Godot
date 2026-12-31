@@ -1,9 +1,6 @@
-using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Godot;
 using Renderite.Godot.Source.Cameras;
 using Renderite.Godot.Source.Helpers;
 using Renderite.Godot.Source.SharedMemory;
@@ -15,29 +12,6 @@ namespace Renderite.Godot.Source;
 
 public class AssetManager
 {
-    public class AssetContainer
-    {
-        public Dictionary<int, Rid> Dictionary = new();
-        private Func<Rid> _createFunc;
-
-        public AssetContainer(Func<Rid> create)
-        {
-            _createFunc = create;
-        }
-        public Rid Get(int index)
-        {
-            if (Dictionary.TryGetValue(index, out var result)) return result;
-            result = _createFunc();
-            Dictionary[index] = result;
-            return result;
-        }
-        public void Unload(int index)
-        {
-            if (Dictionary.TryGetValue(index, out var rid)) RenderingServer.FreeRid(rid);
-            Dictionary.Remove(index);
-        }
-    }
-
     public MaterialManager MaterialManager = new();
     //renderers can use one before it's uploaded, on different threads
     public ConcurrentDictionary<int, MeshAsset> Meshes = new();
@@ -51,6 +25,7 @@ public class AssetManager
     public void FreeAll()
     {
         MeshAsset.ApplyUploads();
+        MaterialInstance.FreeUnloaded();
         foreach (var material in MaterialManager.Materials.Values) material.Cleanup();
         MaterialManager.Materials.Clear();
         foreach (var mesh in Meshes.Values) mesh.Free();
@@ -147,6 +122,12 @@ public class AssetManager
                 {
                     MaterialManager.Handle(shaderUnload);
                     PackerMemoryPool.Instance.Return(shaderUnload);
+                    break;
+                }
+            case UnloadMaterial unloadMaterial:
+                {
+                    MaterialManager.Handle(unloadMaterial);
+                    PackerMemoryPool.Instance.Return(unloadMaterial);
                     break;
                 }
             case UnloadMaterialPropertyBlock unloadMaterialPropertyBlock:
