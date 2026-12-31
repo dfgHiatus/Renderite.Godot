@@ -18,6 +18,8 @@ public partial class InputManager : Node
     private Vector2 _mouseDelta = Vector2.Zero;
     private float _scrollDelta = 0.0f;
 
+    private readonly HashSet<MouseButton> _heldButtons = [];
+
     private bool _lastMouseLocked;
     private Vector2I? _lastLockPosition;
 
@@ -39,10 +41,12 @@ public partial class InputManager : Node
         base._Ready();
         Instance = this;
         GetWindow().FilesDropped += (files => { _droppedFiles.AddRange(files); });
-        //the other window gets the releases then, and godot forgets its pressed keys without an event
+        //the other window gets the releases then. godot forgets its pressed keys without an event, and keeps the mouse buttons
         GetWindow().FocusExited += () =>
         {
-            if (!QaMode.Enabled) _inputState.keyboard.heldKeys.Clear();
+            if (QaMode.Enabled) return;
+            _inputState.keyboard.heldKeys.Clear();
+            _heldButtons.Clear();
         };
     }
 
@@ -87,10 +91,18 @@ public partial class InputManager : Node
             case InputEventMouseButton { ButtonIndex: MouseButton.WheelDown } wheelDown:
                 _scrollDelta -= wheelDown.Factor;
                 break;
+
+            case InputEventMouseButton { Pressed: true } buttonDown:
+                _heldButtons.Add(buttonDown.ButtonIndex);
+                break;
+
+            case InputEventMouseButton buttonUp:
+                _heldButtons.Remove(buttonUp.ButtonIndex);
+                break;
         }
     }
 
-    private static bool IsPressed(MouseButton button) => QaMode.Enabled ? QaMode.HeldButton == button : Input.IsMouseButtonPressed(button);
+    private bool IsPressed(MouseButton button) => QaMode.Enabled ? QaMode.HeldButton == button : _heldButtons.Contains(button);
 
     public InputState GetInputState()
     {
