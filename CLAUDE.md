@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-An alternative Resonite renderer built on Godot 4.7 (C#). The Godot app *is* the renderer process: `Source/Bootstrapper.cs` launches Resonite's `Renderite.Host.dll` with a random `-shmprefix`, and `Source/RendererManager.cs` talks to it over Cloudtoid shared-memory queues (Primary + Background `MessagingManager`s). Requires a Resonite prerelease. The patch mod from https://github.com/Frozenreflex/Renderite.Godot.Patches is optional, see "Shaders without the mod".
+An alternative Resonite renderer built on Godot 4.8 (C#). The Godot app *is* the renderer process: `Source/Bootstrapper.cs` launches Resonite's `Renderite.Host.dll` with a random `-shmprefix`, and `Source/RendererManager.cs` talks to it over Cloudtoid shared-memory queues (Primary + Background `MessagingManager`s). Requires a Resonite prerelease. The patch mod from https://github.com/Frozenreflex/Renderite.Godot.Patches is optional, see "Shaders without the mod".
 
 ## Architecture
 
@@ -52,8 +52,8 @@ An alternative Resonite renderer built on Godot 4.7 (C#). The Godot app *is* the
 ## Building
 
 - Don't build or run the project — the user builds and verifies in the Godot editor. Note when a change needs to be tested in-editor. The only automated tests are `python tools/tests/run.py`: texture formats (`ImageHelpers`, `EnumHelpers`) and the shader file parser (`UnityBundle`, `Lzma`, `ShaderIdentity`). They take a few seconds, don't need Resonite, and find Godot through the environment variable `GODOT` or gdvm. Run them after changing any of those.
-- `Godot.NET.Sdk/4.7.x`, `net10.0`, `LangVersion=preview`, `AllowUnsafeBlocks=true`. README's "Godot 4.5" is stale.
-- No NuGet: all references (Renderite.Shared, Elements.Data, Enums.NET, YellowDogMan.Cloudtoid.Interprocess, Logging.Abstractions) are `HintPath`s into `$(RenderitePath)Renderite.Renderer_Data/Managed/`, resolved from a gitignored `./Renderite/` folder or hardcoded Steam install paths in the csproj. Types like `RendererCommand`, `FrameSubmitData`, `ShaderUpload` come from those proprietary DLLs, not this repo.
+- `Godot.NET.Sdk/4.8.x`, `net10.0`, `LangVersion=preview`, `AllowUnsafeBlocks=true`.
+- Libraries: the references (Renderite.Shared, Elements.Data, Enums.NET, YellowDogMan.Cloudtoid.Interprocess, Logging.Abstractions) are `HintPath`s into `$(RenderitePath)Renderite.Renderer_Data/Managed/`, resolved from a gitignored `./Renderite/` folder or hardcoded Steam install paths in the csproj. If Resonite isn't found there, or with the environment variable `RenderiteFromNuGet=true` (releases), they come from the NuGet package `YellowDogMan.Renderite.Shared` instead, whose version has to match Resonite's. Types like `RendererCommand`, `FrameSubmitData`, `ShaderUpload` come from those libraries, not this repo.
 - Launch flags (parsed with loose `Contains` in `RendererManager._Ready`): `--resonitepath <dir>`, `--executable <dotnet>`, `--noautolaunch` (prints shmprefix to start the host manually), `--resoniteargs ...` (rest passed to host).
 
 ## Never commit
